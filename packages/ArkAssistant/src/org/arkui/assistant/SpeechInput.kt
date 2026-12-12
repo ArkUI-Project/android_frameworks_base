@@ -56,9 +56,16 @@ internal class SpeechInput(private val context: Context, private val onText: (St
             worker.submit { recordAndTranscribe(config, token) }
         } else if (SpeechRecognizer.isRecognitionAvailable(context)) {
             state = VoiceSnapshot(active = true)
-            recognizer = if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
-                SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)
-            recognizer!!.setRecognitionListener(object : RecognitionListener {
+            val session = try {
+                if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                else SpeechRecognizer.createSpeechRecognizer(context)
+            } catch (e: RuntimeException) {
+                fail(token, context.getString(R.string.voice_failed))
+                return
+            }
+            recognizer = session
+            session.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) { }
                 override fun onBeginningOfSpeech() { }
                 override fun onBufferReceived(buffer: ByteArray?) { }
@@ -73,7 +80,7 @@ internal class SpeechInput(private val context: Context, private val onText: (St
                 }
                 override fun onError(code: Int) { fail(token, context.getString(R.string.voice_failed)) }
             })
-            runCatching { recognizer!!.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            runCatching { session.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (hold) 30000L else 1400L)
@@ -81,6 +88,7 @@ internal class SpeechInput(private val context: Context, private val onText: (St
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)) }
                 .onFailure { fail(token, context.getString(R.string.voice_failed)) }
         } else fail(token, context.getString(R.string.voice_configure))
+        if (token != generation) return
         main.postDelayed({ if (token == generation && state.active) finish() }, 30_000)
         main.postDelayed({ if (token == generation && state.active) {
             cancel(); state = VoiceSnapshot(error = context.getString(R.string.voice_failed))
@@ -88,31 +96,38 @@ internal class SpeechInput(private val context: Context, private val onText: (St
     }
 
     fun finish() {
+        if (!state.active || ending || state.transcribing) return
         ending = true
-        recognizer?.stopListening()
+        val token = generation
+        runCatching { recognizer?.stopListening() }
+            .onFailure { fail(token, context.getString(R.string.voice_failed)) }
     }
 
     private fun recordAndTranscribe(config: AssistantConfig, token: Int) {
         var audio: AudioRecord? = null
         try {
+            if (token != generation) return
             val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             check(minimum > 0)
             audio = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 6400))
             check(audio.state == AudioRecord.STATE_INITIALIZED)
             recorder = audio
+            if (token != generation) return
             audio.startRecording()
             val pcm = ByteArrayOutputStream()
             val buffer = ByteArray(3200)
+            val samples = ByteBuffer.wrap(buffer).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
             val began = SystemClock.uptimeMillis()
             var lastSpeech = began
             var heard = false
             while (token == generation && !ending && SystemClock.uptimeMillis() - began < 30_000) {
                 val count = audio.read(buffer, 0, buffer.size)
-                check(count > 0)
+                check(count >= 2)
                 pcm.write(buffer, 0, count)
                 var sum = 0.0
-                val samples = ByteBuffer.wrap(buffer, 0, count).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                samples.position(0)
+                samples.limit(count / 2)
                 while (samples.hasRemaining()) { val value = samples.get().toDouble() / 32768; sum += value * value }
                 val rms = sqrt(sum / (count / 2)).toFloat()
                 if (rms > 0.014f) { heard = true; lastSpeech = SystemClock.uptimeMillis() }
@@ -165,17 +180,24 @@ internal class SpeechInput(private val context: Context, private val onText: (St
     private fun complete(token: Int, text: String) {
         if (token != generation) return
         if (text.isBlank()) { fail(token, context.getString(R.string.voice_no_speech)); return }
-        state = VoiceSnapshot(text = text)
-        recognizer?.destroy(); recognizer = null
+        endSession(VoiceSnapshot(text = text))
         onInactive()
         onText(text)
     }
 
     private fun fail(token: Int, message: String) {
         if (token != generation) return
-        state = VoiceSnapshot(error = message)
-        recognizer?.destroy(); recognizer = null
+        endSession(VoiceSnapshot(error = message))
         onInactive()
+    }
+
+    private fun endSession(result: VoiceSnapshot) {
+        // Invalidate queued partial results and errors before notifying callers.
+        ++generation
+        main.removeCallbacksAndMessages(null)
+        recognizer?.destroy()
+        recognizer = null
+        state = result
     }
 
     fun cancel() {
