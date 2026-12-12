@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2022 The Android Open Source Project
+ * Copyright (C) 2026 The ArkUI Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -35,6 +36,7 @@ import android.util.Base64;
 import android.util.Slog;
 import android.util.apk.ApkSignatureVerifier;
 
+import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.util.ArrayUtils;
 import com.android.modules.utils.build.UnboundedSdkLevel;
 
@@ -222,12 +224,77 @@ public class FrameworkParsingPackageUtils {
             if ("*".equals(propValues[i])) {
                 continue;
             }
-            // 3. Check if prop is equal to expected value.
-            if (!currValue.equals(propValues[i])) {
+            if (!currValue.equals(propValues[i])
+                    && !matchesTrebleOverlay(propNames[i], currValue, propValues[i])) {
                 return false;
             }
         }
         return true;
+    }
+
+    private static boolean matchesTrebleOverlay(String name, String actual, String expected) {
+        final boolean alias = "ro.hw.oemName".equals(name)
+                || "ro.build.overlay.deviceid".equals(name);
+        if (!name.startsWith("ro.") || (!alias && !expected.startsWith("+"))
+                || !SystemProperties.getBoolean("ro.arkui.gsi.phh", false)) {
+            return false;
+        }
+        // Use the vendor's existing identity when it has no PHH-specific alias.
+        if (actual.isEmpty()) {
+            if ("ro.hw.oemName".equals(name)) {
+                actual = SystemProperties.get("ro.boot.product.hardware.sku");
+            } else if ("ro.build.overlay.deviceid".equals(name)) {
+                actual = SystemProperties.get("ro.product.vendor.model");
+            }
+        }
+        return !actual.isEmpty() && (actual.equals(expected) || matchesTreblePattern(actual, expected));
+    }
+
+    /** TrebleDroid uses +glob, +(a|b) and +[prefix](a|b) in hardware overlays. */
+    @VisibleForTesting
+    public static boolean matchesTreblePattern(String value, String pattern) {
+        if (value.isEmpty() || !pattern.startsWith("+")) return false;
+        int start = 1;
+        if (pattern.startsWith("+[")) {
+            final int end = pattern.indexOf("](");
+            if (end <= 2 || !value.regionMatches(0, pattern, 2, end - 2)) return false;
+            value = value.substring(end - 2);
+            start = end + 1;
+        }
+        if (!pattern.startsWith("(", start)) {
+            return matchesTrebleGlob(value, pattern, start, pattern.length());
+        }
+        if (!pattern.endsWith(")")) return false;
+        final int last = pattern.length() - 1;
+        start++;
+        while (start < last) {
+            final int pipe = pattern.indexOf('|', start);
+            final int end = pipe < 0 ? last : pipe;
+            if (matchesTrebleGlob(value, pattern, start, end)) return true;
+            start = end + 1;
+        }
+        return false;
+    }
+
+    // Match literal segments between '*' without compiling regexes from APK metadata.
+    private static boolean matchesTrebleGlob(String value, String pattern, int start, int end) {
+        if (start >= end) return false;
+        int offset = 0;
+        boolean wildcard = false;
+        for (int i = start; i < end; i++) {
+            if (pattern.charAt(i) != '*') continue;
+            if (i > start) {
+                final String part = pattern.substring(start, i);
+                final int next = value.indexOf(part, offset);
+                if (next < 0 || (!wildcard && next != 0)) return false;
+                offset = next + part.length();
+            }
+            wildcard = true;
+            start = i + 1;
+        }
+        final int suffix = value.length() - (end - start);
+        return (wildcard ? suffix >= offset : suffix == 0)
+                && value.regionMatches(suffix, pattern, start, end - start);
     }
 
     @CheckResult
