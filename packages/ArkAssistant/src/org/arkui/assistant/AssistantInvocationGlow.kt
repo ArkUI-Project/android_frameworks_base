@@ -15,7 +15,7 @@ import android.view.animation.LinearInterpolator
 
 internal enum class AssistantInvocationEffect { AURORA, SCREEN, POWER }
 
-/** Keep invocation and listening surfaces in the same blue/cyan color family. */
+/** Default luminous blue/cyan/violet family used until the dynamic M3E palette binds. */
 internal object AssistantGlowPalette {
     val Blue = 0xff207bff.toInt()
     val Cyan = 0xff19bfff.toInt()
@@ -23,7 +23,7 @@ internal object AssistantGlowPalette {
     val Violet = 0xff677fff.toInt()
 }
 
-/** A finite, decorative wake animation in the drawer's existing window. */
+/** A finite, hardware-accelerated wake lighting view rendered in the drawer's existing window. */
 internal class AssistantInvocationGlow(context: Context) : View(context) {
     private val shader = RuntimeShader(SHADER)
     private val paint = Paint().apply { this.shader = this@AssistantInvocationGlow.shader }
@@ -34,20 +34,34 @@ internal class AssistantInvocationGlow(context: Context) : View(context) {
     private var bottomInset = 0
     private var voiceReveal = 0f
     private var cornerRadius = 0f
+    private var primaryColor = AssistantGlowPalette.Blue
+    private var secondaryColor = AssistantGlowPalette.Cyan
+    private var tertiaryColor = AssistantGlowPalette.Violet
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         isClickable = false
         isFocusable = false
         val density = resources.displayMetrics.density
-        // The shader supplies the soft falloff directly, without a full-screen blur layer.
+        // The shader computes multi-tier Gaussian falloff directly without an offscreen blur pass.
         shader.setFloatUniform("density", density)
         shader.setFloatUniform("corners", 0f, 0f, 0f, 0f)
         shader.setFloatUniform("bottomInset", 0f)
         shader.setFloatUniform("voiceReveal", 0f)
-        shader.setColorUniform("blue", AssistantGlowPalette.Blue)
-        shader.setColorUniform("cyan", AssistantGlowPalette.Cyan)
-        shader.setColorUniform("violet", AssistantGlowPalette.Violet)
+        shader.setColorUniform("blue", primaryColor)
+        shader.setColorUniform("cyan", secondaryColor)
+        shader.setColorUniform("violet", tertiaryColor)
+    }
+
+    fun setPalette(primary: Int, secondary: Int, tertiary: Int) {
+        if (primaryColor == primary && secondaryColor == secondary && tertiaryColor == tertiary) return
+        primaryColor = primary
+        secondaryColor = secondary
+        tertiaryColor = tertiary
+        shader.setColorUniform("blue", primary)
+        shader.setColorUniform("cyan", secondary)
+        shader.setColorUniform("violet", tertiary)
+        if (drawing) invalidate()
     }
 
     fun play(effect: AssistantInvocationEffect) {
@@ -87,9 +101,9 @@ internal class AssistantInvocationGlow(context: Context) : View(context) {
             AssistantInvocationEffect.POWER -> 2f
         })
         val durationMillis = when (effect) {
-            AssistantInvocationEffect.AURORA -> 2800L
-            AssistantInvocationEffect.SCREEN -> 3200L
-            AssistantInvocationEffect.POWER -> 3000L
+            AssistantInvocationEffect.AURORA -> 2600L
+            AssistantInvocationEffect.SCREEN -> 3000L
+            AssistantInvocationEffect.POWER -> 2800L
         }
         shader.setFloatUniform("duration", durationMillis.toFloat() / 1000f)
         shader.setFloatUniform("progress", 0f)
@@ -144,15 +158,13 @@ internal class AssistantInvocationGlow(context: Context) : View(context) {
         val density = resources.displayMetrics.density
         if (activeEffect == AssistantInvocationEffect.AURORA) {
             val bottom = h - bottomInset
-            val depth = minOf(h * 0.34f, 280f * density)
-            // Beyond this range the Gaussian lobes are below visible alpha precision.
-            val top = (bottom - depth * 2f).coerceAtLeast(0f)
-            val end = (bottom + depth).coerceAtMost(h)
+            val depth = minOf(h * 0.36f, 290f * density)
+            val top = (bottom - depth * 1.9f).coerceAtLeast(0f)
+            val end = (bottom + depth * 0.5f).coerceAtMost(h)
             if (end > top) canvas.drawRect(0f, top, w, end, paint)
         } else {
-            // Draw four non-overlapping edge bands instead of shading transparent pixels
-            // in the center. Include rounded corners and the complete visible halo.
-            val band = cornerRadius + 72f * density
+            // Draw four non-overlapping edge bands instead of shading transparent center pixels.
+            val band = cornerRadius + 84f * density
             val x = minOf(band, w / 2f)
             val y = minOf(band, h / 2f)
             canvas.drawRect(0f, 0f, w, y, paint)
@@ -170,7 +182,7 @@ internal class AssistantInvocationGlow(context: Context) : View(context) {
     }
 
     companion object {
-        // Premultiplied output lets the current app remain visible through both effects.
+        // Premultiplied output lets the live screen remain visible through all three light modes.
         private const val SHADER = """
             uniform float2 resolution;
             uniform float density;
@@ -189,6 +201,10 @@ internal class AssistantInvocationGlow(context: Context) : View(context) {
                 return exp(-dot(d, d) * 2.0);
             }
 
+            float dither(float2 coord) {
+                return (fract(sin(dot(coord, float2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+            }
+
             float edgeDistance(float2 p) {
                 float2 halfSize = resolution * 0.5;
                 float radius = p.x < halfSize.x
@@ -201,50 +217,85 @@ internal class AssistantInvocationGlow(context: Context) : View(context) {
 
             half4 main(float2 coord) {
                 float2 uv = coord / resolution;
-                // Keep the reveal responsive, hold the full glow, then fade for 1.1 seconds.
                 float time = progress * duration;
-                float enter = smoothstep(0.0, 0.16, time);
-                float leave = 1.0 - smoothstep(duration - 1.10, duration, time);
+                float enter = smoothstep(0.0, 0.14, time);
+                float leave = 1.0 - smoothstep(duration - 1.05, duration, time);
+                leave = leave * leave * (3.0 - 2.0 * leave);
                 float envelope = enter * leave;
+
                 if (effect < 0.5) {
-                    // Lift the glow above the listening sheet and retain it during voice entry.
-                    float open = 1.0 - pow(1.0 - clamp(time / 0.65, 0.0, 1.0), 4.0);
-                    float depth = min(resolution.y * 0.34, 280.0 * density);
-                    float2 p = float2(uv.x, (resolution.y - bottomInset - coord.y) / depth);
-                    float drift = sin(progress * 5.0) * 0.06;
-                    float blueLight = bell(p, float2(0.27 + drift, 0.03 + open * 0.35),
-                        float2(0.12 + open * 0.44, 0.12 + open * 0.60));
-                    float violetLight = bell(p, float2(0.73 - drift, 0.03 + open * 0.22),
-                        float2(0.10 + open * 0.44, 0.08 + open * 0.52));
-                    float cyanLight = bell(p, float2(0.53 + drift, 0.16),
-                        float2(0.10 + open * 0.30, 0.08 + open * 0.30));
-                    float light = blueLight + violetLight * 0.35 + cyanLight * 0.65;
-                    float3 color = (blue.rgb * blueLight + violet.rgb * violetLight * 0.35
-                        + cyan.rgb * cyanLight * 0.65) / max(light, 0.001);
-                    float alpha = min(light * 0.50, 0.65) * envelope
-                        * (1.0 - voiceReveal * 0.40);
+                    // Flowing liquid-aurora bloom rising from the bottom with organic wave motion.
+                    float springOpen = clamp(1.0 - exp(-time * 6.2) * cos(time * 5.0), 0.0, 1.12);
+                    float breathe = 1.0 + 0.05 * sin(time * 3.4);
+                    float depth = min(resolution.y * 0.34, 270.0 * density);
+                    float wave = sin(uv.x * 5.2 - time * 2.5) * 0.12 + cos(uv.x * 8.6 + time * 1.9) * 0.05;
+                    float2 p = float2(uv.x, (resolution.y - bottomInset - coord.y) / depth + wave * 0.35);
+
+                    float driftA = sin(time * 2.2) * 0.12;
+                    float driftB = cos(time * 1.7 + 1.1) * 0.11;
+                    float primaryLobe = bell(p, float2(0.28 + driftA, 0.04 + springOpen * 0.30),
+                        float2(0.18 + springOpen * 0.38, 0.10 + springOpen * 0.54 * breathe));
+                    float cyanLobe = bell(p, float2(0.52 - driftB * 0.8, 0.02 + springOpen * 0.24),
+                        float2(0.14 + springOpen * 0.36, 0.09 + springOpen * 0.42 * breathe));
+                    float violetLobe = bell(p, float2(0.75 - driftA, 0.04 + springOpen * 0.26),
+                        float2(0.16 + springOpen * 0.38, 0.10 + springOpen * 0.48 * breathe));
+                    // Luminous horizon rim right at the dock edge during initial wake.
+                    float horizon = bell(p, float2(0.50 + driftA * 0.4, 0.02),
+                        float2(0.32 + springOpen * 0.35, 0.07 + springOpen * 0.10)) * (1.0 - smoothstep(0.25, 1.35, time)) * 0.65;
+
+                    float light = primaryLobe + cyanLobe * 0.85 + violetLobe * 0.55;
+                    float3 color = (blue.rgb * primaryLobe + cyan.rgb * cyanLobe * 0.85 + violet.rgb * violetLobe * 0.55)
+                        / max(light, 0.001);
+                    color = mix(color, float3(1.0, 1.0, 1.0), clamp(horizon * 0.55, 0.0, 0.48));
+                    float alpha = clamp((min(light * 0.46, 0.62) + horizon * 0.28) * envelope
+                        * (1.0 - voiceReveal * 0.38) + dither(coord), 0.0, 0.72);
                     return half4(color * alpha, alpha);
                 }
 
-                // Navigation starts at the bottom; power starts at the right-hand button edge.
+                // Perimeter edge light with symmetric or power-key radial wavefront + luminous spark head.
                 float distance = edgeDistance(coord);
-                float front = 1.12 - smoothstep(0.0, 0.50, time) * 1.40;
-                float sweep = smoothstep(front - 0.12, front + 0.12, uv.y);
+                float distAlong;
+                float reach;
                 if (effect > 1.5) {
-                    float fromButton = abs(uv.y - 0.38) + (1.0 - uv.x) * 0.48;
-                    float reach = smoothstep(0.0, 0.65, time) * 1.30;
-                    sweep = 1.0 - smoothstep(reach - 0.10, reach + 0.06, fromButton);
+                    // Power key on right edge (~36% from top) radiates smoothly around all four corners.
+                    float2 origin = float2(1.0, 0.36);
+                    distAlong = length((uv - origin) * float2(0.82, 1.15));
+                    reach = smoothstep(0.0, 0.62, time) * 1.55;
+                } else {
+                    // Bottom-center screen invocation sweeps symmetrically up both sides to top center.
+                    float2 origin = float2(0.5, 1.0);
+                    distAlong = length((uv - origin) * float2(0.95, 1.08));
+                    reach = smoothstep(0.0, 0.58, time) * 1.48;
                 }
-                // A wider, brighter core remains visible without an offscreen blur pass.
-                float coreDistance = distance / (7.0 * density);
-                float haloDistance = distance / (22.2 * density);
-                float core = exp(-0.5 * coreDistance * coreDistance) * 0.48;
-                float halo = exp(-0.5 * haloDistance * haloDistance) * 0.28;
-                float hue = 0.5 + 0.5 * sin(uv.x * 4.5 + uv.y * 5.0 - progress * 7.0);
-                float3 color = mix(blue.rgb, cyan.rgb, hue * 0.65);
-                color = mix(color, violet.rgb, (1.0 - uv.y) * 0.20);
-                float alpha = (halo + core) * sweep * envelope;
+                float sweep = 1.0 - smoothstep(reach - 0.16, reach + 0.05, distAlong);
+                // Bright leading spark right at the advancing wavefront.
+                float sparkDelta = (distAlong - (reach - 0.06)) / 0.11;
+                float spark = exp(-0.5 * sparkDelta * sparkDelta) * (1.0 - smoothstep(0.45, 0.90, time));
+
+                // Subtle organic edge thickness breathing.
+                float angle = atan(uv.y - 0.5, uv.x - 0.5);
+                float ripple = 1.0 + 0.14 * sin(angle * 3.0 - time * 3.6);
+
+                // Three-tier physical glow: incandescent core, chromatic mid-glow, soft wide bloom.
+                float coreD = distance / (3.4 * density * ripple);
+                float midD = distance / (11.5 * density * ripple);
+                float haloD = distance / (30.0 * density);
+                float core = exp(-0.5 * coreD * coreD) * (0.58 + spark * 0.35);
+                float mid = exp(-0.5 * midD * midD) * (0.38 + spark * 0.22);
+                float halo = exp(-0.5 * haloD * haloD) * 0.22;
+
+                // Flowing prismatic color shift gliding smoothly around the perimeter.
+                float flowA = 0.5 + 0.5 * sin(angle * 2.0 - time * 3.0);
+                float flowB = 0.5 + 0.5 * cos(angle * 3.0 + time * 2.1);
+                float3 color = mix(blue.rgb, cyan.rgb, flowA * 0.72);
+                color = mix(color, violet.rgb, flowB * 0.42);
+                // White-hot specular tint in the very inner core and leading spark.
+                float coreTint = clamp((core * 0.55 + spark * 0.45), 0.0, 0.58);
+                color = mix(color, float3(1.0, 1.0, 1.0), coreTint);
+
+                float alpha = (core + mid + halo) * sweep * envelope;
                 alpha *= 1.0 - voiceReveal * smoothstep(0.65, 1.0, uv.y) * 0.35;
+                alpha = clamp(alpha + dither(coord), 0.0, 0.92);
                 return half4(color * alpha, alpha);
             }
         """

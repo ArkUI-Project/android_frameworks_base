@@ -1,4 +1,5 @@
 /* Copyright (C) 2026 The ArkUI Project; SPDX-License-Identifier: Apache-2.0 */
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 package org.arkui.assistant
 
 import androidx.compose.foundation.layout.*
@@ -41,12 +42,12 @@ internal fun ModelPicker(provider: AiProvider, dismiss: () -> Unit, select: (Str
 @Composable
 private fun ChoiceDialog(title: String, choices: List<Pair<String, String>>, selected: String,
     dismiss: () -> Unit, select: (String) -> Unit) {
-    AlertDialog(onDismissRequest = dismiss, title = { Text(title) },
+    AlertDialog(onDismissRequest = dismiss, shape = RoundedCornerShape(28.dp), title = { Text(title) },
         text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
             choices.forEach { (id, name) ->
                 ChoiceRow(name, id == selected, { select(id) })
             }
-        } }, confirmButton = { TextButton(onClick = dismiss) { Text(stringResource(R.string.cancel)) } })
+        } }, confirmButton = { TextButton(onClick = dismiss, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
 }
 
 @Composable
@@ -59,7 +60,7 @@ private fun ChoiceRow(title: String, selected: Boolean, select: () -> Unit,
         supportingContent = if (subtitle.isBlank()) null else ({ Text(subtitle) }),
         leadingContent = { RadioButton(selected = selected, onClick = null) },
         trailingContent = if (remove == null) null else ({
-            IconButton(onClick = remove) {
+            IconButton(onClick = remove, shapes = IconButtonDefaults.shapes()) {
                 Icon(Icons.Rounded.DeleteOutline, stringResource(R.string.delete_model))
             }
         }))
@@ -113,7 +114,7 @@ internal fun ProvidersScreen(config: AssistantConfig, save: (AssistantConfig) ->
             "add_model" -> R.string.add_model
             else -> R.string.api_key
         }
-        AlertDialog(onDismissRequest = { editing = "" }, title = { Text(stringResource(title)) },
+        AlertDialog(onDismissRequest = { editing = "" }, shape = RoundedCornerShape(28.dp), title = { Text(stringResource(title)) },
             properties = DialogProperties(securePolicy = if (secret) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),
             text = {
                 OutlinedTextField(value, { value = it.take(if (editing == "add_model") 200 else 4096) },
@@ -124,12 +125,13 @@ internal fun ProvidersScreen(config: AssistantConfig, save: (AssistantConfig) ->
                         editing == "endpoint" -> KeyboardType.Uri
                         else -> KeyboardType.Text
                     }), trailingIcon = {
-                        if (secret) IconButton(onClick = { reveal = !reveal }) {
+                        if (secret) IconButton(onClick = { reveal = !reveal }, shapes = IconButtonDefaults.shapes()) {
                             Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                 stringResource(R.string.show_key))
                         }
                     })
-            }, confirmButton = { TextButton(enabled = value.isNotBlank() || editing in listOf("key", "endpoint"),
+            }, confirmButton = { Button(enabled = value.isNotBlank() || editing in listOf("key", "endpoint"),
+                shapes = ButtonDefaults.shapes(),
                 onClick = {
                     val text = value.trim()
                     when (editing) {
@@ -146,27 +148,37 @@ internal fun ProvidersScreen(config: AssistantConfig, save: (AssistantConfig) ->
                     }
                     editing = ""
                 }) { Text(stringResource(R.string.save)) } },
-            dismissButton = { TextButton(onClick = { editing = "" }) { Text(stringResource(R.string.cancel)) } })
+            dismissButton = { TextButton(onClick = { editing = "" }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
     }
     if (deleteProvider) AlertDialog(onDismissRequest = { deleteProvider = false },
+        shape = RoundedCornerShape(28.dp),
         title = { Text(stringResource(R.string.delete_provider)) },
         text = { Text(stringResource(R.string.delete_provider_message, provider.name)) },
-        confirmButton = { TextButton(onClick = {
-            val remaining = config.providers.filterNot { it.id == provider.id }
-            if (remaining.isNotEmpty()) save(config.copy(providers = remaining, providerId = remaining.first().id))
-            deleteProvider = false
-        }) { Text(stringResource(R.string.delete_provider)) } },
-        dismissButton = { TextButton(onClick = { deleteProvider = false }) { Text(stringResource(R.string.cancel)) } })
+        confirmButton = { Button(
+            onClick = {
+                val remaining = config.providers.filterNot { it.id == provider.id }
+                if (remaining.isNotEmpty()) save(config.copy(providers = remaining, providerId = remaining.first().id))
+                deleteProvider = false
+            },
+            shapes = ButtonDefaults.shapes(),
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+        ) { Text(stringResource(R.string.delete_provider)) } },
+        dismissButton = { TextButton(onClick = { deleteProvider = false }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
     deleteModel?.let { model ->
         AlertDialog(onDismissRequest = { deleteModel = null },
+            shape = RoundedCornerShape(28.dp),
             title = { Text(stringResource(R.string.delete_model)) },
             text = { Text(stringResource(R.string.delete_model_message, model)) },
-            confirmButton = { TextButton(onClick = {
-                val remaining = provider.models.filterNot { it == model }
-                update(provider.copy(models = remaining,
-                    model = if (provider.model == model) remaining.firstOrNull().orEmpty() else provider.model))
-                deleteModel = null
-            }) { Text(stringResource(R.string.delete_model)) } },
-            dismissButton = { TextButton(onClick = { deleteModel = null }) { Text(stringResource(R.string.cancel)) } })
+            confirmButton = { Button(
+                onClick = {
+                    val remaining = provider.models.filterNot { it == model }
+                    update(provider.copy(models = remaining,
+                        model = if (provider.model == model) remaining.firstOrNull().orEmpty() else provider.model))
+                    deleteModel = null
+                },
+                shapes = ButtonDefaults.shapes(),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+            ) { Text(stringResource(R.string.delete_model)) } },
+            dismissButton = { TextButton(onClick = { deleteModel = null }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
     }
 }
