@@ -34,9 +34,13 @@ import java.util.ArrayList;
 
 /** Bar visuals inherit the app leash transform; input windows always stay on the display. */
 final class SystemBarFollowController {
+    private static final long STATUS_ATTACH_FADE_IN_MS = 200L;
+    private static final long STATUS_RESTORE_FADE_IN_MS = 220L;
+
     private final WindowManagerService mService;
     private int mGeneration;
     private SurfaceControl mFadingHandle;
+    private SurfaceControl mFadingStatusSurface;
     private Session mActiveSession;
     // A real bar can belong to only one transition. In particular, a queued transition must not
     // borrow it before the previous transition's finish and cleanup transactions have applied.
@@ -148,7 +152,7 @@ final class SystemBarFollowController {
             cancelFade();
             Session session = new Session(++mGeneration, user, display, navigation,
                     (window.mAttrs.insetsFlags.appearance & APPEARANCE_LIGHT_NAVIGATION_BARS) != 0,
-                    (info.getFlags() & TRANSIT_FLAG_IS_RECENTS) != 0);
+                    (info.getFlags() & TRANSIT_FLAG_IS_RECENTS) != 0, closing, app);
             mActiveSession = session;
             if (mPendingStatusSession != null) {
                 mPendingStatusSession.statusRevoked = true;
@@ -180,7 +184,7 @@ final class SystemBarFollowController {
                 Slog.w("SystemBarFollow", "Cannot create transition visuals", e);
                 // attachStatusBar may already have written its reparent into the start
                 // transaction. Override it in that same transaction if a later allocation fails.
-                if (mStatusSession == session) session.writeStatusBarRestore(start);
+                if (mStatusSession == session) session.writeStatusBarRestore(start, false);
                 session.remove();
                 return null;
             }
@@ -227,11 +231,77 @@ final class SystemBarFollowController {
             mPendingStatusSession.statusRevoked = true;
             mPendingStatusSession = null;
         }
-        if (mStatusSession == null) return;
         try (var transaction = new SurfaceControl.Transaction()) {
-            mStatusSession.revokeStatusBar(transaction);
-            transaction.apply();
+            boolean dirty = false;
+            if (mFadingStatusSurface != null) {
+                cancelStatusBarFade(transaction);
+                dirty = true;
+            }
+            if (mStatusSession != null) {
+                mStatusSession.revokeStatusBar(transaction);
+                dirty = true;
+            }
+            if (dirty) transaction.apply();
         }
+    }
+
+    private void cancelStatusBarFade(SurfaceControl.Transaction transaction) {
+        if (mFadingStatusSurface == null) return;
+        SurfaceControl surface = mFadingStatusSurface;
+        mFadingStatusSurface = null;
+        mService.mSurfaceAnimationRunner.onAnimationCancelled(surface);
+        if (!surface.isValid()) return;
+        if (transaction != null) {
+            transaction.setAlpha(surface, 1f);
+        } else {
+            try (var t = new SurfaceControl.Transaction()) {
+                t.setAlpha(surface, 1f).apply();
+            }
+        }
+    }
+
+    private void startStatusBarFadeIn(SurfaceControl target, long baseDurationMs,
+            SurfaceControl.Transaction transaction, boolean trackAsDisplayStatus) {
+        if (target == null || !target.isValid()) return;
+        long duration = Math.round(baseDurationMs * mService.getAnimationScale(1));
+        if (trackAsDisplayStatus) {
+            cancelStatusBarFade(transaction);
+        } else {
+            mService.mSurfaceAnimationRunner.onAnimationCancelled(target);
+        }
+        if (duration <= 0) {
+            transaction.setAlpha(target, 1f);
+            return;
+        }
+        if (trackAsDisplayStatus) {
+            mFadingStatusSurface = target;
+        }
+        transaction.setAlpha(target, 0f);
+        mService.mSurfaceAnimationRunner.startAnimation(new LocalAnimationAdapter.AnimationSpec() {
+            @Override public long getDuration() { return duration; }
+            @Override public void apply(SurfaceControl.Transaction t, SurfaceControl leash, long time) {
+                float progress = Math.min(1f, time / (float) Math.max(1L, duration));
+                float inv = 1f - progress;
+                t.setAlpha(leash, 1f - inv * inv * inv);
+            }
+            @Override public void dump(PrintWriter pw, String prefix) {
+                pw.println(prefix + "ArkUI status bar follow fade-in");
+            }
+            @Override public void dumpDebugInner(ProtoOutputStream proto) { }
+        }, target, transaction, () -> {
+            if (!trackAsDisplayStatus) return;
+            mService.mH.post(() -> {
+                synchronized (mService.mGlobalLock) {
+                    if (mFadingStatusSurface != target) return;
+                    mFadingStatusSurface = null;
+                    if (target.isValid()) {
+                        try (var t = new SurfaceControl.Transaction()) {
+                            t.setAlpha(target, 1f).apply();
+                        }
+                    }
+                }
+            });
+        });
     }
 
     private SurfaceControl makeHandle(DisplayContent display, SurfaceControl parent,
@@ -282,7 +352,8 @@ final class SystemBarFollowController {
     final class Session {
         final int generation, user;
         final DisplayContent display;
-        final boolean dark, recents;
+        final boolean dark, recents, closing;
+        final Task statusTask;
         final ArrayList<SurfaceControl> surfaces = new ArrayList<>();
         boolean navigation;
         SurfaceControl followingHandle;
@@ -298,9 +369,10 @@ final class SystemBarFollowController {
         boolean statusRevoked;
 
         Session(int generation, int user, DisplayContent display, boolean navigation, boolean dark,
-                boolean recents) {
+                boolean recents, boolean closing, Task statusTask) {
             this.generation = generation; this.user = user; this.display = display;
             this.navigation = navigation; this.dark = dark; this.recents = recents;
+            this.closing = closing; this.statusTask = statusTask;
         }
 
         void attachStatusBar(WindowToken token, SurfaceControl appLeash, Rect bounds,
@@ -319,13 +391,17 @@ final class SystemBarFollowController {
             // the foreground app's contrast updates; no second set of glyphs stays on the display.
             start.setPosition(followingStatus, -bounds.left, -bounds.top)
                     .setLayer(followingStatus, Integer.MAX_VALUE - 1)
-                    .setAlpha(followingStatus, 1).show(followingStatus);
+                    .setAlpha(followingStatus, closing ? 1f : 0f).show(followingStatus);
             if (mStatusSession == null) {
                 mStatusSession = this;
                 mPendingStatusSession = null;
-                start.reparent(statusSurface, followingStatus).setLayer(statusSurface, 0);
-                writeStatusBarRestore(finish);
-                writeStatusBarRestore(cleanup);
+                cancelStatusBarFade(start);
+                start.reparent(statusSurface, followingStatus)
+                        .setLayer(statusSurface, 0)
+                        .setAlpha(statusSurface, 1f);
+                final boolean hideUntilFinishFade = closing && !recents;
+                writeStatusBarRestore(finish, hideUntilFinishFade);
+                writeStatusBarRestore(cleanup, hideUntilFinishFade);
                 finish.reparent(followingStatus, null);
                 cleanup.reparent(followingStatus, null);
             } else {
@@ -336,15 +412,22 @@ final class SystemBarFollowController {
                 mPendingStatusSession = this;
                 statusRestored = true;
             }
-            // Motion can settle while this start waits in Shell's queue. Replay its latest intent
-            // after presentation, rather than starting an independent, timed status-bar fade.
+            // Replay latest motion intent and fade the attached status bar in once presented.
             start.addTransactionCommittedListener(new HandlerExecutor(mService.mH), () -> {
                 synchronized (mService.mGlobalLock) {
                     if (followingStatus == null || !followingStatus.isValid()) return;
                     statusStarted = true;
                     try (var transaction = new SurfaceControl.Transaction()) {
-                        if (mStatusSession == this) updateStatusBarMotion(transaction);
-                        else acquirePendingStatusBar(transaction);
+                        if (mStatusSession == this) {
+                            if (!statusMotionRunning || !canFollowStatusBar()) {
+                                updateStatusBarMotion(transaction);
+                            } else if (!closing) {
+                                startStatusBarFadeIn(followingStatus, STATUS_ATTACH_FADE_IN_MS,
+                                        transaction, false);
+                            }
+                        } else {
+                            acquirePendingStatusBar(transaction);
+                        }
                         transaction.apply();
                     }
                 }
@@ -372,13 +455,16 @@ final class SystemBarFollowController {
             info.addChange(bar);
         }
 
-        private void writeStatusBarRestore(SurfaceControl.Transaction transaction) {
+        private void writeStatusBarRestore(SurfaceControl.Transaction transaction,
+                boolean startHiddenAlpha) {
             if (statusToken == null || statusSurface == null || !statusSurface.isValid()) return;
             SurfaceControl animationLeash = statusToken.getAnimationLeash();
             if (animationLeash != null && animationLeash.isValid()) {
                 // Rotation or keyguard can take control after this session started. Preserve that
                 // newer animator's ownership rather than pulling its real window out of its leash.
-                transaction.reparent(statusSurface, animationLeash).setLayer(statusSurface, 0);
+                transaction.reparent(statusSurface, animationLeash)
+                        .setLayer(statusSurface, 0)
+                        .setAlpha(statusSurface, 1f);
                 return;
             }
             SurfaceControl parent = statusToken.getParentSurfaceControl();
@@ -390,12 +476,29 @@ final class SystemBarFollowController {
             } else {
                 transaction.setLayer(statusSurface, statusToken.getLastLayer());
             }
+            transaction.setAlpha(statusSurface, startHiddenAlpha ? 0f : 1f);
         }
 
-        void restoreStatusBar(SurfaceControl.Transaction transaction) {
+        private boolean canFadeStatusBarRestore() {
+            return statusToken != null
+                    && statusSurface != null && statusSurface.isValid()
+                    && statusToken.getAnimationLeash() == null
+                    && !isShadeExpanded(display)
+                    && !display.isKeyguardLocked() && !display.isRemoved()
+                    && display.getAsyncRotationController() == null
+                    && user == mService.mCurrentUserId
+                    && mService.getAnimationScale(1) != 0
+                    && SystemBarFollowSettings.statusEnabled(display.getDisplayUiContext(), user);
+        }
+
+        void restoreStatusBar(SurfaceControl.Transaction transaction, boolean fadeIn) {
             if (followingStatus == null || mStatusSession != this) return;
             mService.mSurfaceAnimationRunner.onAnimationCancelled(followingStatus);
-            writeStatusBarRestore(transaction);
+            final boolean shouldFade = fadeIn && !statusRestored && canFadeStatusBarRestore();
+            writeStatusBarRestore(transaction, shouldFade);
+            if (shouldFade) {
+                startStatusBarFadeIn(statusSurface, STATUS_RESTORE_FADE_IN_MS, transaction, true);
+            }
             if (followingStatus.isValid()) transaction.hide(followingStatus);
             statusRestored = true;
             // Keep ownership until this transition finishes. Its already-dispatched finish
@@ -405,7 +508,7 @@ final class SystemBarFollowController {
         void revokeStatusBar(SurfaceControl.Transaction transaction) {
             statusRevoked = true;
             statusMotionRunning = false;
-            restoreStatusBar(transaction);
+            restoreStatusBar(transaction, false);
         }
 
         private boolean canFollowStatusBar() {
@@ -443,26 +546,48 @@ final class SystemBarFollowController {
                 return;
             }
             if (!statusMotionRunning) {
-                restoreStatusBar(transaction);
+                restoreStatusBar(transaction, true);
                 return;
             }
             // The same recents session can resume after an idle card. Reattach the real bar to
             // the existing fitted container; Launcher continues to own its matrix and position.
-            if (statusRestored) {
-                transaction.reparent(statusSurface, followingStatus).setLayer(statusSurface, 0);
+            final boolean reattaching = statusRestored;
+            if (reattaching) {
+                cancelStatusBarFade(transaction);
+                transaction.reparent(statusSurface, followingStatus)
+                        .setLayer(statusSurface, 0)
+                        .setAlpha(statusSurface, 1f);
             }
-            transaction.setAlpha(followingStatus, 1).show(followingStatus);
+            transaction.show(followingStatus);
+            if (reattaching) {
+                startStatusBarFadeIn(followingStatus, STATUS_ATTACH_FADE_IN_MS, transaction, false);
+            } else {
+                transaction.setAlpha(followingStatus, 1f);
+            }
             statusRestored = false;
         }
 
         void remove() {
+            remove(false);
+        }
+
+        private void remove(boolean fadeInStatusRestore) {
             if (mActiveSession == this) mActiveSession = null;
             if (followingHandle != null) {
                 mService.mSurfaceAnimationRunner.onAnimationCancelled(followingHandle);
                 followingHandle = null;
             }
             try (var transaction = new SurfaceControl.Transaction()) {
-                revokeStatusBar(transaction);
+                final boolean handingOff = mPendingStatusSession != null
+                        && mPendingStatusSession != this;
+                if (fadeInStatusRestore && !handingOff && mStatusSession == this
+                        && !statusRevoked && !statusRestored) {
+                    statusRevoked = true;
+                    statusMotionRunning = false;
+                    restoreStatusBar(transaction, true);
+                } else {
+                    revokeStatusBar(transaction);
+                }
                 if (mPendingStatusSession == this) mPendingStatusSession = null;
                 if (mStatusSession == this) mStatusSession = null;
                 for (SurfaceControl surface : surfaces) if (surface.isValid()) transaction.remove(surface);
@@ -504,7 +629,10 @@ final class SystemBarFollowController {
         }
 
         void finish() {
-            remove();
+            final boolean taskStillVisible = statusTask != null && statusTask.isAttached()
+                    && statusTask.isVisibleRequested();
+            final boolean fadeInRestore = (closing && !recents) || (recents && !taskStillVisible);
+            remove(fadeInRestore);
             if (!navigation || generation != mGeneration || user != mService.mCurrentUserId
                     || display.isKeyguardLocked() || display.isRemoved()
                     || !SystemBarFollowSettings.navigationEnabled(display.getDisplayUiContext(), user)
