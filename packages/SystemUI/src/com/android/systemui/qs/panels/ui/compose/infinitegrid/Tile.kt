@@ -14,7 +14,10 @@
  * limitations under the License.
  */
 
-@file:OptIn(ExperimentalFoundationApi::class)
+@file:OptIn(
+    ExperimentalFoundationApi::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+)
 
 package com.android.systemui.qs.panels.ui.compose.infinitegrid
 
@@ -26,11 +29,13 @@ import android.service.quicksettings.Tile.STATE_INACTIVE
 import android.service.quicksettings.Tile.STATE_UNAVAILABLE
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Arrangement.spacedBy
 import androidx.compose.foundation.layout.Box
@@ -45,6 +50,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -60,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -196,10 +203,33 @@ fun ContentScope.Tile(
                 tileHapticsViewModelFactoryProvider.getHapticsViewModelFactory()?.create(tile)
             }
 
-        // TODO(b/361789146): Draw the shapes instead of clipping
-        val tileShape by TileDefaults.animateTileShapeAsState(uiState.state)
-        val animatedColor by animateColorAsState(colors.background, label = "QSTileBackgroundColor")
         val isDualTarget = uiState.handlesSecondaryClick
+        // Bounce the tile's container if it is toggleable and is not a large
+        // dual target tile. These don't toggle on main click.
+        val bounceContainer = uiState.isToggleable && (iconOnly || !isDualTarget)
+        val localInteractionSource = remember { MutableInteractionSource() }
+        val activeInteractionSource =
+            if (bounceContainer && interactionSource != null) {
+                interactionSource
+            } else {
+                localInteractionSource
+            }
+        val isPressed = activeInteractionSource.collectIsPressedAsState().value && isClickable
+
+        // TODO(b/361789146): Draw the shapes instead of clipping
+        val tileShape by TileDefaults.animateTileShapeAsState(uiState.state, isPressed)
+        val animatedColor by
+            animateColorAsState(
+                colors.background,
+                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                label = "QSTileBackgroundColor",
+            )
+        val pressScale by
+            animateFloatAsState(
+                targetValue = if (isPressed) 0.965f else 1f,
+                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                label = "QSTilePressScale",
+            )
 
         val surfaceRevealModifier: Modifier
         val contentRevealModifier: Modifier
@@ -223,6 +253,10 @@ fun ContentScope.Tile(
             modifier =
                 modifier
                     .then(surfaceRevealModifier)
+                    .graphicsLayer {
+                        scaleX = pressScale
+                        scaleY = pressScale
+                    }
                     .borderOnFocus(color = MaterialTheme.colorScheme.secondary, tileShape.topEnd)
                     .fillMaxWidth()
                     .thenIf(currentBounceableInfo != null) {
@@ -252,15 +286,12 @@ fun ContentScope.Tile(
                     }
                     .takeIf { !useLongClickToSettings || uiState.handlesLongClick }
 
-            // Bounce the tile's container if it is toggleable and is not a large
-            // dual target tile. These don't toggle on main click.
-            val bounceContainer = uiState.isToggleable && (iconOnly || !isDualTarget)
             val contentBounceable =
                 remember(currentBounceableInfo) {
                     currentBounceableInfo?.bounceable ?: BounceableTileViewModel()
                 }
             TileContainer(
-                interactionSource = interactionSource.takeIf { bounceContainer },
+                interactionSource = activeInteractionSource,
                 onClick = onClick@{
                         if (!isClickable) return@onClick
 
@@ -289,9 +320,9 @@ fun ContentScope.Tile(
                             if (bounceContainer) {
                                 // Only bounce the container ourselves if a BounceableInfo was given
                                 currentBounceableInfo?.bounceable?.animateContainerBounce()
-                            } else {
-                                contentBounceable.animateContentBounce(iconOnly)
                             }
+                            // Always give expressive icon/label spring feedback on interaction.
+                            contentBounceable.animateContentBounce(iconOnly)
                         }
                         if (uiState.isToggleable && iconOnly) {
                             // And show footer text feedback for icons
@@ -315,7 +346,7 @@ fun ContentScope.Tile(
                             },
                     )
                 } else {
-                    val iconShape by TileDefaults.animateIconShapeAsState(uiState.state)
+                    val iconShape by TileDefaults.animateIconShapeAsState(uiState.state, isPressed)
                     val secondaryClick: (() -> Unit)? =
                         {
                                 hapticsViewModel?.setTileInteractionState(
@@ -479,8 +510,10 @@ data class TileColors(
 )
 
 private object TileDefaults {
-    val ActiveIconCornerRadius = 16.dp
-    val ActiveTileCornerRadius = 24.dp
+    val ActiveIconCornerRadius = 12.dp
+    val ActiveTileCornerRadius = 16.dp
+    val PressedTileCornerRadius = 12.dp
+    val PressedIconCornerRadius = 10.dp
 
     /** An active tile uses the active color as background */
     @Composable
@@ -490,7 +523,7 @@ private object TileDefaults {
             background = MaterialTheme.colorScheme.primary,
             iconBackground = MaterialTheme.colorScheme.primary,
             label = MaterialTheme.colorScheme.onPrimary,
-            secondaryLabel = MaterialTheme.colorScheme.onPrimary,
+            secondaryLabel = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.82f),
             icon = MaterialTheme.colorScheme.onPrimary,
         )
 
@@ -502,7 +535,7 @@ private object TileDefaults {
             background = LocalAndroidColorScheme.current.surfaceEffect1,
             iconBackground = MaterialTheme.colorScheme.primary,
             label = MaterialTheme.colorScheme.onSurface,
-            secondaryLabel = MaterialTheme.colorScheme.onSurface,
+            secondaryLabel = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
             icon = MaterialTheme.colorScheme.onPrimary,
         )
 
@@ -513,7 +546,7 @@ private object TileDefaults {
             background = LocalAndroidColorScheme.current.surfaceEffect1,
             iconBackground = LocalAndroidColorScheme.current.surfaceEffect2,
             label = MaterialTheme.colorScheme.onSurface,
-            secondaryLabel = MaterialTheme.colorScheme.onSurface,
+            secondaryLabel = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
             icon = MaterialTheme.colorScheme.onSurface,
         )
 
@@ -524,7 +557,7 @@ private object TileDefaults {
             background = LocalAndroidColorScheme.current.surfaceEffect1,
             iconBackground = Color.Transparent,
             label = MaterialTheme.colorScheme.onSurface,
-            secondaryLabel = MaterialTheme.colorScheme.onSurface,
+            secondaryLabel = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
             icon = MaterialTheme.colorScheme.onSurface,
         )
 
@@ -567,19 +600,29 @@ private object TileDefaults {
     }
 
     @Composable
-    fun animateIconShapeAsState(state: Int): State<RoundedCornerShape> {
+    fun animateIconShapeAsState(
+        state: Int,
+        pressed: Boolean = false,
+    ): State<RoundedCornerShape> {
         return animateShapeAsState(
             state = state,
+            pressed = pressed,
             activeCornerRadius = ActiveIconCornerRadius,
+            pressedCornerRadius = PressedIconCornerRadius,
             label = "QSTileCornerRadius",
         )
     }
 
     @Composable
-    fun animateTileShapeAsState(state: Int): State<RoundedCornerShape> {
+    fun animateTileShapeAsState(
+        state: Int,
+        pressed: Boolean = false,
+    ): State<RoundedCornerShape> {
         return animateShapeAsState(
             state = state,
+            pressed = pressed,
             activeCornerRadius = ActiveTileCornerRadius,
+            pressedCornerRadius = PressedTileCornerRadius,
             label = "QSTileIconCornerRadius",
         )
     }
@@ -587,17 +630,21 @@ private object TileDefaults {
     @Composable
     fun animateShapeAsState(
         state: Int,
+        pressed: Boolean,
         activeCornerRadius: Dp,
+        pressedCornerRadius: Dp,
         label: String,
     ): State<RoundedCornerShape> {
+        val targetCorner =
+            when {
+                pressed -> pressedCornerRadius
+                state == STATE_ACTIVE -> activeCornerRadius
+                else -> InactiveCornerRadius
+            }
         val animatedCornerRadius by
             animateDpAsState(
-                targetValue =
-                    if (state == STATE_ACTIVE) {
-                        activeCornerRadius
-                    } else {
-                        InactiveCornerRadius
-                    },
+                targetValue = targetCorner,
+                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
                 label = label,
             )
 

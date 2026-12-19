@@ -115,6 +115,7 @@ private const val TEST_TAG_TOGGLE = "qs_tile_toggle_target"
 private const val TEST_TAG_SMALL = "qs_tile_small"
 private const val TEST_TAG_LARGE = "qs_tile_large"
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LargeTileContent(
     label: String,
@@ -140,7 +141,11 @@ fun LargeTileContent(
         // Icon
         val longPressLabel = longPressLabelSettings().takeIf { onLongClick != null }
         val animatedBackgroundColor by
-            animateColorAsState(colors.iconBackground, label = "QSTileDualTargetBackgroundColor")
+            animateColorAsState(
+                colors.iconBackground,
+                animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                label = "QSTileDualTargetBackgroundColor",
+            )
         val focusBorderColor = MaterialTheme.colorScheme.secondary
         Box(
             modifier =
@@ -207,9 +212,18 @@ fun LargeTileLabels(
     isVisible: () -> Boolean = { true },
     accessibilityUiState: AccessibilityUiState? = null,
 ) {
-    val animatedLabelColor by animateColorAsState(colors.label, label = "QSTileLabelColor")
+    val animatedLabelColor by
+        animateColorAsState(
+            colors.label,
+            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+            label = "QSTileLabelColor",
+        )
     val animatedSecondaryLabelColor by
-        animateColorAsState(colors.secondaryLabel, label = "QSTileSecondaryLabelColor")
+        animateColorAsState(
+            colors.secondaryLabel,
+            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+            label = "QSTileSecondaryLabelColor",
+        )
     Column(verticalArrangement = Arrangement.Center, modifier = modifier.fillMaxHeight()) {
         TileLabel(
             text = label,
@@ -235,6 +249,7 @@ fun LargeTileLabels(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SmallTileContent(
     iconProvider: Context.() -> Icon,
@@ -245,7 +260,12 @@ fun SmallTileContent(
 ) {
     val context = LocalContext.current
     val icon = iconProvider(context)
-    val animatedColor by animateColorAsState(color, label = "QSTileIconColor")
+    val animatedColor by
+        animateColorAsState(
+            color,
+            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+            label = "QSTileIconColor",
+        )
     val iconModifier = modifier.size({ size().roundToPx() }, { size().roundToPx() })
     val loadedDrawable =
         remember(icon, context) {

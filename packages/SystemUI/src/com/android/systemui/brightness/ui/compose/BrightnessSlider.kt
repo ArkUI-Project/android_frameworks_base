@@ -35,6 +35,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -76,6 +78,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -152,12 +155,31 @@ fun BrightnessSlider(
 ) {
     var value by remember(gammaValue) { mutableIntStateOf(gammaValue) }
     val animatedValue by
-        animateFloatAsState(targetValue = value.toFloat(), label = "BrightnessSliderAnimatedValue")
+        animateFloatAsState(
+            targetValue = value.toFloat(),
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "BrightnessSliderAnimatedValue",
+        )
     val floatValueRange = valueRange.first.toFloat()..valueRange.last.toFloat()
     val isRestricted = restriction is PolicyRestriction.Restricted
     val enabled = !isRestricted
     val contentDescription = stringResource(R.string.accessibility_brightness)
     val interactionSource = remember { MutableInteractionSource() }
+    val isDragged by interactionSource.collectIsDraggedAsState()
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val isInteracting = (isDragged || isPressed) && enabled
+    val trackCornerRadius by
+        animateDpAsState(
+            targetValue = if (isInteracting) 20.dp else SliderTrackRoundedCorner,
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "BrightnessTrackCornerRadius",
+        )
+    val trackScaleY by
+        animateFloatAsState(
+            targetValue = if (isInteracting) 1.06f else 1f,
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "BrightnessTrackScaleY",
+        )
     val hapticsViewModel: SliderHapticsViewModel =
         rememberViewModel(traceName = "SliderHapticsViewModel") {
             hapticsViewModelFactory.create(
@@ -337,6 +359,7 @@ fun BrightnessSlider(
                                     BrightnessSliderMotionTestKeys.InactiveIconAlpha
                             }
                             .height(TrackHeight)
+                            .graphicsLayer { scaleY = trackScaleY }
                             .drawWithContent {
                                 drawContent()
 
@@ -372,8 +395,8 @@ fun BrightnessSlider(
                                     )
                                 }
                             },
-                    trackCornerSize = SliderTrackRoundedCorner,
-                    trackInsideCornerSize = 2.dp,
+                    trackCornerSize = trackCornerRadius,
+                    trackInsideCornerSize = 4.dp,
                     drawStopIndicator = null,
                     thumbTrackGapSize = ThumbTrackGapSize,
                     colors = colors,
@@ -419,6 +442,7 @@ private fun readShowAutoBrightness(cr: ContentResolver): Boolean =
         false
     }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun drawAutoBrightnessButton(
     autoMode: Boolean,
@@ -426,26 +450,39 @@ private fun drawAutoBrightnessButton(
 ) {
     val view = LocalView.current
     val coroutineScope = rememberCoroutineScope()
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
     val animatedCornerRadius by animateDpAsState(
-        targetValue = if (autoMode) {
-            SliderTrackRoundedCorner
-        } else {
-            22.5.dp
-        }
+        targetValue = when {
+            isPressed -> 10.dp
+            autoMode -> 14.dp
+            else -> 24.dp
+        },
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "AutoBrightnessCornerRadius",
+    )
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.92f else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "AutoBrightnessPressScale",
     )
     val backgroundColor by animateColorAsState(
         targetValue = if (autoMode) {
             MaterialTheme.colorScheme.primary
         } else {
             LocalAndroidColorScheme.current.surfaceEffect1
-        }
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "AutoBrightnessBackground",
     )
     val iconTint by animateColorAsState(
         targetValue = if (autoMode) {
             MaterialTheme.colorScheme.onPrimary
         } else {
             MaterialTheme.colorScheme.onSurface
-        }
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "AutoBrightnessIconTint",
     )
     val painterRes = if (autoMode) {
         R.drawable.ic_qs_brightness_auto_on
@@ -460,11 +497,15 @@ private fun drawAutoBrightnessButton(
 
     Box(
         modifier = Modifier
-            .size(45.dp)
+            .size(48.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(RoundedCornerShape(animatedCornerRadius))
             .background(backgroundColor)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = null, // Disable ripple effect
                 onClick = {
                     view.performHapticFeedback(hapticConstant)
@@ -576,7 +617,7 @@ data class ContainerColors(val idleColor: Color, val mirrorColor: Color) {
 private object Dimensions {
     val SliderBackgroundFrameSize = DpSize(10.dp, 6.dp)
     val SliderBackgroundRoundedCorner = 24.dp
-    val SliderTrackRoundedCorner = 12.dp
+    val SliderTrackRoundedCorner = 16.dp
     val IconSize = DpSize(28.dp, 28.dp)
     val IconPadding = 6.dp
     val ThumbTrackGapSize = 6.dp
