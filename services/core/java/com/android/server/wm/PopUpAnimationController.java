@@ -106,6 +106,7 @@ class PopUpAnimationController {
 
     private Point mStartPos;
     private float mStartScale;
+    private float mStartAlpha = 1.0f;
     private Point mEndPos;
     private float mEndScale;
     private float mStartDecorExpansion = Float.NaN;
@@ -381,6 +382,11 @@ class PopUpAnimationController {
     }
 
     void playExitAnimation(boolean isFromLeaveButton, float startScale, OnAnimationEndCallback callback) {
+        playExitAnimation(isFromLeaveButton, startScale, 1.0f, callback);
+    }
+
+    void playExitAnimation(boolean isFromLeaveButton, float startScale, float startAlpha,
+            OnAnimationEndCallback callback) {
         cancelAnimation();
         if (DEBUG_POP_UP) {
             Slog.d(TAG, "playExitAnimation");
@@ -390,6 +396,7 @@ class PopUpAnimationController {
             mTask.getBounds(mBounds);
         }
         mStartScale = startScale;
+        mStartAlpha = Math.max(0.0f, Math.min(1.0f, startAlpha));
         mCallback = callback;
         if (PopUpSettingsConfig.getInstance().isHyperOsMode()) {
             // The closing guard must not hide the app while its first frame is queued.
@@ -410,10 +417,10 @@ class PopUpAnimationController {
 
     private void startExitAnimation() {
         final boolean hyperOs = PopUpSettingsConfig.getInstance().isHyperOsMode();
-        final float startAlpha = mIsFromLeaveButton && !hyperOs ? 0.5f : 1.0f;
+        final float startAlpha = mIsFromLeaveButton && !hyperOs ? 0.5f : mStartAlpha;
         final float startScale = mStartScale;
         final float endScale = hyperOs ? mStartScale * .78f
-                : mIsFromLeaveButton ? 0.0f : mStartScale;
+                : mIsFromLeaveButton ? 0.0f : mStartScale * .84f;
         mWindowExitAnimator = ValueAnimator.ofFloat(0.0f, 1.0f);
         mWindowExitAnimator.addUpdateListener(animation -> {
             synchronized (mLock) {
@@ -475,9 +482,10 @@ class PopUpAnimationController {
                 notifyHyperOsAnimationFinished();
             }
         });
-        mWindowExitAnimator.setDuration(hyperOs ? 220L : ANIMATION_CROSS_OVER_EXIT_DURATION);
+        mWindowExitAnimator.setDuration(hyperOs ? 220L
+                : mIsFromLeaveButton ? ANIMATION_CROSS_OVER_EXIT_DURATION : 200L);
         mWindowExitAnimator.setInterpolator(hyperOs ? HYPER_OS_INTERPOLATOR
-                : new PathInterpolator(0.17f, 0.0f, 0.83f, 1.0f));
+                : new PathInterpolator(0.2f, 0.0f, 0.0f, 1.0f));
         mWindowExitAnimator.start();
     }
 
@@ -635,9 +643,9 @@ class PopUpAnimationController {
                 notifyHyperOsAnimationFinished();
             }
         });
-        windowScaleAnimator.setDuration(hyperOs ? 320L : ANIMATION_SCALE_DURATION);
+        windowScaleAnimator.setDuration(hyperOs ? 320L : 260L);
         windowScaleAnimator.setInterpolator(hyperOs ? HYPER_OS_INTERPOLATOR
-                : new AccelerateDecelerateInterpolator());
+                : new PathInterpolator(0.2f, 0.0f, 0.0f, 1.0f));
         windowScaleAnimator.start();
     }
 

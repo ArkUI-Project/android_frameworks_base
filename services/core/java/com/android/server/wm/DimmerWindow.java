@@ -19,6 +19,7 @@ import static com.android.server.wm.PopUpWindowController.MOVE_TO_BACK_TOUCH_OUT
 import static com.android.internal.arkui.DebugConstants.DEBUG_POP_UP;
 import static com.android.internal.arkui.PopUpViewManager.TAP_ACTION_EXIT;
 import static com.android.internal.arkui.PopUpViewManager.TAP_ACTION_CLOSE;
+import static com.android.internal.arkui.PopUpViewManager.TAP_ACTION_NOTHING;
 import static com.android.internal.arkui.PopUpViewManager.TAP_ACTION_PIN_WINDOW;
 
 import android.animation.Animator;
@@ -34,6 +35,7 @@ import android.graphics.RectF;
 import android.graphics.Region;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Slog;
 import android.view.GestureDetector;
 import android.view.Gravity;
@@ -55,8 +57,8 @@ class DimmerWindow {
     private static final String TAG = "DimmerWindow";
     static final String WIN_TITLE = "MiniWindowDimmer";
 
-    private static final long FADE_IN_ANIMATION_DELAY_MS = 150L;
-    private static final long FADE_IN_ANIMATION_DURATION_MS = 300L;
+    private static final long FADE_IN_ANIMATION_DELAY_MS = 60L;
+    private static final long FADE_IN_ANIMATION_DURATION_MS = 220L;
 
     private static final float WIN_DIM_AMOUNT = 0.4f;
 
@@ -116,49 +118,39 @@ class DimmerWindow {
             mOldConfig = new Configuration(context.getResources().getConfiguration());
             mGestureDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
                 @Override
+                public boolean onDown(MotionEvent event) {
+                    return canHandleDimmerTap(event);
+                }
+
+                @Override
                 public boolean onSingleTapUp(MotionEvent event) {
-                    if (!mSingleTapOnly) {
+                    final boolean singleOnly = mSingleTapOnly
+                            || PopUpSettingsConfig.getInstance().getDoubleTapAction()
+                                    == TAP_ACTION_NOTHING;
+                    if (!singleOnly) {
                         return true;
                     }
                     if (DEBUG_POP_UP) {
                         Slog.d(TAG, "onSingleTapUp: event=" + event);
                     }
-                    if (!getEdgeBarBounds().contains(event.getX(), event.getY())) {
-                        switch (PopUpSettingsConfig.getInstance().getSingleTapAction()) {
-                            case TAP_ACTION_PIN_WINDOW:
-                                enterPinnedWindowingMode();
-                                break;
-                            case TAP_ACTION_EXIT:
-                                PopUpWindowController.getInstance().exitMiniWindowingMode();
-                                break;
-                            case TAP_ACTION_CLOSE:
-                                PopUpWindowController.getInstance().closeMiniWindow();
-                                break;
-                        }
+                    if (canHandleDimmerTap(event)) {
+                        performTapAction(PopUpSettingsConfig.getInstance().getSingleTapAction());
                     }
                     return true;
                 }
 
                 @Override
                 public boolean onSingleTapConfirmed(MotionEvent event) {
-                    if (mSingleTapOnly) {
+                    if (mSingleTapOnly
+                            || PopUpSettingsConfig.getInstance().getDoubleTapAction()
+                                    == TAP_ACTION_NOTHING) {
                         return true;
                     }
                     if (DEBUG_POP_UP) {
                         Slog.d(TAG, "onSingleTapConfirmed: event=" + event);
                     }
-                    if (!getEdgeBarBounds().contains(event.getX(), event.getY())) {
-                        switch (PopUpSettingsConfig.getInstance().getSingleTapAction()) {
-                            case TAP_ACTION_PIN_WINDOW:
-                                enterPinnedWindowingMode();
-                                break;
-                            case TAP_ACTION_EXIT:
-                                PopUpWindowController.getInstance().exitMiniWindowingMode();
-                                break;
-                            case TAP_ACTION_CLOSE:
-                                PopUpWindowController.getInstance().closeMiniWindow();
-                                break;
-                        }
+                    if (canHandleDimmerTap(event)) {
+                        performTapAction(PopUpSettingsConfig.getInstance().getSingleTapAction());
                     }
                     return true;
                 }
@@ -168,46 +160,67 @@ class DimmerWindow {
                     if (mSingleTapOnly) {
                         return true;
                     }
+                    final int action = PopUpSettingsConfig.getInstance().getDoubleTapAction();
+                    if (action == TAP_ACTION_NOTHING) {
+                        return false;
+                    }
                     if (DEBUG_POP_UP) {
                         Slog.d(TAG, "onDoubleTap: event=" + event);
                     }
-                    if (!getEdgeBarBounds().contains(event.getX(), event.getY())) {
-                        switch (PopUpSettingsConfig.getInstance().getDoubleTapAction()) {
-                            case TAP_ACTION_PIN_WINDOW:
-                                enterPinnedWindowingMode();
-                                break;
-                            case TAP_ACTION_EXIT:
-                                PopUpWindowController.getInstance().exitMiniWindowingMode();
-                                break;
-                            case TAP_ACTION_CLOSE:
-                                PopUpWindowController.getInstance().closeMiniWindow();
-                                break;
-                        }
+                    if (canHandleDimmerTap(event)) {
+                        performTapAction(action);
                     }
                     return true;
                 }
 
                 @Override
                 public boolean onScroll(MotionEvent e1, MotionEvent e2, float distanceX, float distanceY) {
-                    return mEdgeBarHelper.onScroll(e1, e2, distanceX, distanceY);
+                    return false;
                 }
             });
             mGestureDetector.setIsLongpressEnabled(false);
         }
 
+        private boolean canHandleDimmerTap(MotionEvent event) {
+            return event != null
+                    && mShowing
+                    && canEnterPinnedWindowMode()
+                    && !mEdgeBarHelper.isSurfaceAnimating()
+                    && !getEdgeBarBounds().contains(event.getRawX(), event.getRawY());
+        }
+
+        private void cancelGestureDetector(MotionEvent source) {
+            final MotionEvent cancel;
+            if (source != null) {
+                cancel = MotionEvent.obtain(source);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+            } else {
+                final long now = SystemClock.uptimeMillis();
+                cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+            }
+            mGestureDetector.onTouchEvent(cancel);
+            cancel.recycle();
+        }
+
         @Override
         public boolean onTouchEvent(MotionEvent event) {
-            boolean handled = mEdgeBarHelper.onTouchEvent(event);
-            if (!handled) {
-                handled = mGestureDetector.onTouchEvent(event);
+            final boolean barHandled = mEdgeBarHelper.onTouchEvent(event);
+            if (barHandled) {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    cancelGestureDetector(event);
+                }
+                return true;
             }
-            return handled || super.onTouchEvent(event);
+            return mGestureDetector.onTouchEvent(event) || super.onTouchEvent(event);
         }
 
         @Override
         protected void onVisibilityChanged(View changedView, int visibility) {
             super.onVisibilityChanged(changedView, visibility);
             if (changedView == this) {
+                if (visibility != View.VISIBLE) {
+                    cancelGestureDetector(null);
+                }
                 mEdgeBarHelper.onVisibilityChanged(visibility);
             }
         }
@@ -274,6 +287,23 @@ class DimmerWindow {
             mDimView = null;
         } catch (Exception e) {
             Slog.e(TAG, "removeDimmerWin: failed to remove dimmer window", e);
+        }
+    }
+
+    private void performTapAction(int action) {
+        switch (action) {
+            case TAP_ACTION_PIN_WINDOW:
+                enterPinnedWindowingMode();
+                break;
+            case TAP_ACTION_EXIT:
+                PopUpWindowController.getInstance().exitMiniWindowingMode();
+                break;
+            case TAP_ACTION_CLOSE:
+                PopUpWindowController.getInstance().closeMiniWindow();
+                break;
+            case TAP_ACTION_NOTHING:
+            default:
+                break;
         }
     }
 

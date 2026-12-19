@@ -7768,5 +7768,5 @@
     <string-array name="config_popUpView_forceUpdateDpiPackages" translatable="false">
     </string-array>
     <integer name="config_popUpView_defaultSingleTapAction">0</integer>
-    <integer name="config_popUpView_defaultDoubleTapAction">1</integer>
+    <integer name="config_popUpView_defaultDoubleTapAction">3</integer>
 </resources>

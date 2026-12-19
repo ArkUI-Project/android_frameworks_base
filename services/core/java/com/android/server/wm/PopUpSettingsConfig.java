@@ -31,7 +31,7 @@ class PopUpSettingsConfig {
     private volatile int mSize = 1;
     private volatile boolean mPinnedSmall = true;
     private volatile int mSingleTapAction = PopUpViewManager.TAP_ACTION_PIN_WINDOW;
-    private volatile int mDoubleTapAction = PopUpViewManager.TAP_ACTION_EXIT;
+    private volatile int mDoubleTapAction = PopUpViewManager.TAP_ACTION_CLOSE;
     private volatile String mNotificationExceptions = "";
     private volatile String mAppExceptions = "";
 
@@ -140,7 +140,7 @@ class PopUpSettingsConfig {
                 Settings.System.POP_UP_SINGLE_TAP_ACTION,
                 PopUpViewManager.TAP_ACTION_PIN_WINDOW, PopUpViewManager.TAP_ACTION_CLOSE);
         mDoubleTapAction = SmallWindowSettings.getChoice(mContext,
-                Settings.System.POP_UP_DOUBLE_TAP_ACTION, PopUpViewManager.TAP_ACTION_EXIT,
+                Settings.System.POP_UP_DOUBLE_TAP_ACTION, PopUpViewManager.TAP_ACTION_CLOSE,
                 PopUpViewManager.TAP_ACTION_CLOSE);
         mNotificationExceptions = PopUpSettingsHelper.getNotificationJumpBlacklist(mContext);
         mAppExceptions = Settings.System.getStringForUser(mContext.getContentResolver(),
