@@ -93,18 +93,6 @@ final class BlurController {
                         // onChange always gets called on the same thread, so there is no
                         // multi-threaded execution here. Thus, we don't have to hold mLock here.
                         mBlurDisabledSetting = getBlurDisabledSetting();
-
-        context.getContentResolver().registerContentObserver(
-                Settings.Global.getUriFor(ADVANCED_MATERIAL_SETTING), false,
-                new ContentObserver(null) {
-                    @Override
-                    public void onChange(boolean selfChange) {
-                        super.onChange(selfChange);
-                        mAdvancedMaterialSetting = getAdvancedMaterialSetting();
-                        updateBlurEnabled();
-                    }
-                });
-        mAdvancedMaterialSetting = getAdvancedMaterialSetting();
                         updateBlurEnabled();
                     }
                 });

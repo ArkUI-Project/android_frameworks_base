@@ -124,13 +124,13 @@ internal fun ColorScheme.frostedContainerColor(
     }
     return when (tone) {
         FrostedTone.Sheet -> surfaceContainerLow.copy(
-            alpha = if (dark) (if (advancedMaterial) 0.70f else 0.76f) else (if (advancedMaterial) 0.64f else 0.70f),
+            alpha = if (dark) (if (advancedMaterial) 0.56f else 0.76f) else (if (advancedMaterial) 0.48f else 0.70f),
         )
         FrostedTone.Card -> surfaceContainerLow.copy(
-            alpha = if (dark) (if (advancedMaterial) 0.64f else 0.72f) else (if (advancedMaterial) 0.56f else 0.64f),
+            alpha = if (dark) (if (advancedMaterial) 0.48f else 0.72f) else (if (advancedMaterial) 0.40f else 0.64f),
         )
         FrostedTone.Pill -> surfaceContainerLowest.copy(
-            alpha = if (dark) (if (advancedMaterial) 0.62f else 0.70f) else (if (advancedMaterial) 0.54f else 0.62f),
+            alpha = if (dark) (if (advancedMaterial) 0.44f else 0.70f) else (if (advancedMaterial) 0.36f else 0.62f),
         )
     }
 }
