@@ -18,6 +18,7 @@ package com.android.server.wm;
 
 import static android.view.WindowManager.LayoutParams.TYPE_APPLICATION_STARTING;
 import static android.view.WindowManager.LayoutParams.TYPE_BASE_APPLICATION;
+import static android.view.WindowManager.LayoutParams.TYPE_NOTIFICATION_SHADE;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -35,6 +36,43 @@ import org.junit.runner.RunWith;
 @Presubmit
 @RunWith(WindowTestRunner.class)
 public class SystemBarFollowControllerTest extends WindowTestsBase {
+    @SetupWindows(addWindows = W_NOTIFICATION_SHADE)
+    @Test
+    public void testShadeBlocksFollowOnlyWhileCurrentWindowIsExpanded() {
+        final DisplayPolicy policy = mDisplayContent.getDisplayPolicy();
+        policy.addWindowLw(mNotificationShadeWindow, mNotificationShadeWindow.mAttrs);
+        final SystemBarFollowController controller = new SystemBarFollowController(mWm);
+        final var token = mNotificationShadeWindow.getWindowToken();
+
+        assertFalse(controller.isShadeExpanded(mDisplayContent));
+        controller.onNotificationShadeExpanded(token, true);
+        assertTrue(controller.isShadeExpanded(mDisplayContent));
+        controller.onNotificationShadeExpanded(token, false);
+        assertFalse(controller.isShadeExpanded(mDisplayContent));
+
+        // SystemUI can restart without reporting the old window's collapse.
+        controller.onNotificationShadeExpanded(token, true);
+        policy.removeWindowLw(mNotificationShadeWindow);
+        assertFalse(controller.isShadeExpanded(mDisplayContent));
+        final WindowState replacement = newWindowBuilder("shade", TYPE_NOTIFICATION_SHADE)
+                .setClientWindow(new TestIWindow()).build();
+        policy.addWindowLw(replacement, replacement.mAttrs);
+        assertFalse(controller.isShadeExpanded(mDisplayContent));
+        controller.onNotificationShadeExpanded(replacement.getWindowToken(), true);
+        assertTrue(controller.isShadeExpanded(mDisplayContent));
+    }
+
+    @Test
+    public void testLateRecentsMotionCannotRestartRevokedStatusBar() {
+        final SystemBarFollowController controller = new SystemBarFollowController(mWm);
+        final var session = controller.new Session(1, 0, mDisplayContent,
+                false /* navigation */, false /* dark */, true /* recents */);
+        session.revokeStatusBar(mTransaction);
+        session.setStatusAnimating(true);
+
+        assertFalse(session.statusMotionRunning);
+    }
+
     @Test
     public void testOpeningSkipsFinishingAliasWithoutWindow() {
         ActivityRecord displayed = new ActivityBuilder(mAtm).setCreateTask(true).build();

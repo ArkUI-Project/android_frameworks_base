@@ -19,6 +19,7 @@ import android.content.IntentFilter;
 import android.database.ContentObserver;
 import android.graphics.Rect;
 import android.os.HandlerExecutor;
+import android.os.IBinder;
 import android.provider.Settings;
 import android.util.Slog;
 import android.util.proto.ProtoOutputStream;
@@ -41,6 +42,7 @@ final class SystemBarFollowController {
     // borrow it before the previous transition's finish and cleanup transactions have applied.
     private Session mStatusSession;
     private Session mPendingStatusSession;
+    private IBinder mExpandedShadeToken;
 
     SystemBarFollowController(WindowManagerService service) { mService = service; }
 
@@ -96,6 +98,22 @@ final class SystemBarFollowController {
                 Settings.Global.TRANSITION_ANIMATION_SCALE), false, observer);
     }
 
+    /** Called under the WM lock after validating the default display's shade window. */
+    void onNotificationShadeExpanded(IBinder token, boolean expanded) {
+        mExpandedShadeToken = expanded ? token : null;
+        // The shade header uses display coordinates. Neither an in-flight app nor a queued
+        // transition may keep moving the original bar underneath it. A collapse must not
+        // bring an old app's transform back, even if recents sends a late motion callback.
+        if (expanded) restoreStatusBar();
+    }
+
+    boolean isShadeExpanded(DisplayContent display) {
+        if (mExpandedShadeToken == null) return false;
+        // SystemUI can replace its window without delivering the final collapse callback.
+        WindowState shade = display.getDisplayPolicy().getNotificationShade();
+        return shade != null && shade.getWindowToken() == mExpandedShadeToken;
+    }
+
     Session start(TransitionInfo info, SurfaceControl.Transaction start,
             SurfaceControl.Transaction finish, SurfaceControl.Transaction cleanup) {
         DisplayContent display = mService.mRoot.getDisplayContent(DEFAULT_DISPLAY);
@@ -105,7 +123,8 @@ final class SystemBarFollowController {
         Context context = display.getDisplayUiContext();
         int user = mService.mCurrentUserId;
         boolean navigation = SystemBarFollowSettings.navigationEnabled(context, user);
-        boolean status = SystemBarFollowSettings.statusEnabled(context, user);
+        boolean status = !isShadeExpanded(display)
+                && SystemBarFollowSettings.statusEnabled(context, user);
         if (!navigation && !status) return null;
 
         for (TransitionInfo.Change change : info.getChanges()) {
@@ -401,6 +420,7 @@ final class SystemBarFollowController {
                     && statusToken != null && statusToken.getSurfaceControl() == statusSurface
                     && statusToken.getParent() != null && statusToken.getDisplayContent() == display
                     && statusToken.getAnimationLeash() == null
+                    && !isShadeExpanded(display)
                     && !display.isKeyguardLocked() && !display.isRemoved()
                     && display.getAsyncRotationController() == null
                     && display.getRotation() == statusRotation
@@ -462,6 +482,7 @@ final class SystemBarFollowController {
         }
 
         void setStatusAnimating(boolean running) {
+            if (statusRevoked) return;
             statusMotionRunning = running;
             if (!statusStarted || mStatusSession != this) return;
             try (var transaction = new SurfaceControl.Transaction()) {

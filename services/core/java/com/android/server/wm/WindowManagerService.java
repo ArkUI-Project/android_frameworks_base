@@ -1,5 +1,5 @@
 /*
- * Modified by the ArkUI Project in 2026 for native small-window support.
+ * Modified by the ArkUI Project in 2026 for small windows and status bar handoff.
  * Copyright (C) 2007 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -8157,6 +8157,9 @@ public class WindowManagerService extends IWindowManager.Stub
             final WindowState w = mWindowMap.get(token);
             if (w == null || w != w.mDisplayContent.getDisplayPolicy().getNotificationShade()) {
                 return;
+            }
+            if (w.mDisplayContent.isDefaultDisplay) {
+                mSystemBarFollowController.onNotificationShadeExpanded(token, expanded);
             }
             final WindowProcessController topApp = mAtmService.mTopApp;
             // Demotes the priority of top app if notification shade is expanded to occlude the app.
