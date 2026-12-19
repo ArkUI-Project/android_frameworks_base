@@ -34,6 +34,7 @@ import android.widget.WidgetFlags;
 import com.android.internal.R;
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
+import com.android.internal.arkui.CompatibilitySettings;
 import com.android.server.utils.Slogf;
 
 import java.util.ArrayList;
@@ -129,6 +130,7 @@ final class CoreSettingsObserver extends ContentObserver {
         sGlobalSettingToTypeMap.put(
                 Settings.Global.UPDATABLE_DRIVER_PRODUCTION_DENYLISTS, String.class);
         sGlobalSettingToTypeMap.put(Settings.Global.UPDATABLE_DRIVER_SPHAL_LIBRARIES, String.class);
+        sGlobalSettingToTypeMap.put(CompatibilitySettings.HIDE_LINEAGE_TRACES, int.class);
         // add other global settings here...
 
         sDeviceConfigEntries.add(new DeviceConfigEntry<Boolean>(

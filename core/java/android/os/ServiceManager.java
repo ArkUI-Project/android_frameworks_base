@@ -24,10 +24,12 @@ import android.util.ArrayMap;
 import android.util.Log;
 
 import com.android.internal.annotations.GuardedBy;
+import com.android.internal.arkui.LineageTraceHider;
 import com.android.internal.os.BinderInternal;
 import com.android.internal.util.Preconditions;
 import com.android.internal.util.StatLogger;
 
+import java.util.ArrayList;
 import java.util.Map;
 
 /**
@@ -167,6 +169,10 @@ public final class ServiceManager {
     @UnsupportedAppUsage
     @android.ravenwood.annotation.RavenwoodReplace
     public static IBinder getService(String name) {
+        if (LineageTraceHider.isActiveForCurrentProcess()
+                && LineageTraceHider.isHiddenBinderService(name)) {
+            return null;
+        }
         try {
             IBinder service = sCache.get(name);
             if (service != null) {
@@ -272,6 +278,10 @@ public final class ServiceManager {
      */
     @UnsupportedAppUsage
     public static IBinder checkService(String name) {
+        if (LineageTraceHider.isActiveForCurrentProcess()
+                && LineageTraceHider.isHiddenBinderService(name)) {
+            return null;
+        }
         try {
             IBinder service = sCache.get(name);
             if (service != null) {
@@ -293,6 +303,10 @@ public final class ServiceManager {
      * waitForService should always be able to return the service.
      */
     public static boolean isDeclared(@NonNull String name) {
+        if (LineageTraceHider.isActiveForCurrentProcess()
+                && LineageTraceHider.isHiddenBinderService(name)) {
+            return false;
+        }
         try {
             return getIServiceManager().isDeclared(name);
         } catch (RemoteException | SecurityException e) {
@@ -331,6 +345,10 @@ public final class ServiceManager {
      * @hide
      */
     public static IBinder waitForService(@NonNull String name) {
+        if (LineageTraceHider.isActiveForCurrentProcess()
+                && LineageTraceHider.isHiddenBinderService(name)) {
+            return null;
+        }
         return Binder.allowBlocking(waitForServiceNative(name));
     }
 
@@ -373,7 +391,18 @@ public final class ServiceManager {
     @UnsupportedAppUsage
     public static String[] listServices() {
         try {
-            return getIServiceManager().listServices(IServiceManager.DUMP_FLAG_PRIORITY_ALL);
+            final String[] services =
+                    getIServiceManager().listServices(IServiceManager.DUMP_FLAG_PRIORITY_ALL);
+            if (services == null || !LineageTraceHider.isActiveForCurrentProcess()) {
+                return services;
+            }
+            final ArrayList<String> filtered = new ArrayList<>(services.length);
+            for (String service : services) {
+                if (!LineageTraceHider.isHiddenBinderService(service)) {
+                    filtered.add(service);
+                }
+            }
+            return filtered.toArray(new String[0]);
         } catch (RemoteException e) {
             Log.e(TAG, "error in listServices", e);
             return null;

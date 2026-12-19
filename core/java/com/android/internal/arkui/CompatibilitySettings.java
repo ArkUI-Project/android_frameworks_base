@@ -13,4 +13,5 @@ public final class CompatibilitySettings {
     public static final String DISABLE_APK_SIGNATURE_VERIFICATION =
             "arkui_disable_apk_signature_verification";
     public static final String ALLOW_APP_DOWNGRADE = "arkui_allow_app_downgrade";
+    public static final String HIDE_LINEAGE_TRACES = "arkui_hide_lineage_traces";
 }
