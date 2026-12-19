@@ -40,7 +40,6 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
 import android.view.accessibility.AccessibilityNodeInfo;
-import android.view.animation.PathInterpolator;
 import android.widget.Toast;
 
 import com.android.internal.arkui.IArkSidebar;
@@ -331,8 +330,8 @@ public final class SidebarService extends Service implements SharedPreferences.O
         private final int idleWidth, expandedWidthDelta, idleInset, idleVerticalInset;
         private final Runnable longPress = this::beginReposition;
         private final Runnable applyPosition = this::applyPosition;
-        private boolean positionUpdatePending;
-        private float downX, downY, startY, expansion, edgeOffset;
+        private boolean positionUpdatePending, thresholdHapticFired;
+        private float downX, downY, startY, expansion, edgeOffset, pullProgress;
         private int gesture = IDLE, pointerId = MotionEvent.INVALID_POINTER_ID;
         private ValueAnimator shapeAnimator;
 
@@ -407,16 +406,16 @@ public final class SidebarService extends Service implements SharedPreferences.O
         }
         private void animateShape(boolean expanded) {
             cancelShapeAnimation();
-            float fromExpansion = expansion, fromOffset = edgeOffset;
+            float fromExpansion = expansion, fromOffset = edgeOffset, fromPull = pullProgress;
             float target = expanded ? 1 : 0;
-            if (expansion == target && (expanded || edgeOffset == 0)) {
+            if (expansion == target && (expanded || (edgeOffset == 0 && pullProgress == 0))) {
                 if (!expanded) { resizeTouchWindow(dp(getContext(), 20)); updateSavedPosition(); }
                 return;
             }
-            long duration = (expanded ? 160 : 200) * prefs.get(ANIMATION, 100, 0, 200) / 100;
+            long duration = (expanded ? 210 : 240) * prefs.get(ANIMATION, 100, 0, 200) / 100;
             if (duration == 0 || !ValueAnimator.areAnimatorsEnabled()) {
                 expansion = target;
-                if (!expanded) edgeOffset = 0;
+                if (!expanded) { edgeOffset = 0; pullProgress = 0; }
                 invalidate();
                 if (!expanded) { resizeTouchWindow(dp(getContext(), 20)); updateSavedPosition(); }
                 return;
@@ -424,27 +423,36 @@ public final class SidebarService extends Service implements SharedPreferences.O
             ValueAnimator animator = ValueAnimator.ofFloat(0, 1);
             shapeAnimator = animator;
             animator.setDuration(duration);
-            animator.setInterpolator(new PathInterpolator(.2f, 0, .2f, 1));
+            animator.setInterpolator(expanded ? SPRING_SNAPPY : SPRING_EXPRESSIVE);
             animator.addUpdateListener(a -> {
                 float progress = (float) a.getAnimatedValue();
-                expansion = fromExpansion + (target - fromExpansion) * progress;
-                if (!expanded) edgeOffset = fromOffset * (1 - progress);
+                expansion = Math.max(0f, fromExpansion + (target - fromExpansion) * progress);
+                if (!expanded) {
+                    float remain = Math.max(0f, 1f - progress);
+                    edgeOffset = fromOffset * remain;
+                    pullProgress = fromPull * remain;
+                }
                 invalidate();
             });
             animator.addListener(new AnimatorListenerAdapter() {
                 @Override public void onAnimationEnd(Animator animation) {
                     if (shapeAnimator != animation) return;
                     shapeAnimator = null;
+                    expansion = target;
                     if (!expanded) {
+                        edgeOffset = 0;
+                        pullProgress = 0;
                         resizeTouchWindow(dp(getContext(), 20));
                         updateSavedPosition();
                     }
+                    invalidate();
                 }
             });
             animator.start();
         }
         private void cancelTouch() {
             main.removeCallbacks(longPress);
+            thresholdHapticFired = false;
             if (gesture == REPOSITIONING) {
                 lp.y = Math.round(startY);
                 flushPositionUpdate();
@@ -457,12 +465,16 @@ public final class SidebarService extends Service implements SharedPreferences.O
         }
         @Override protected void onDraw(Canvas canvas) {
             int idleAlpha = handleOpacity * 255 / 100;
+            float exp = Math.max(0f, Math.min(1f, expansion));
+            float pull = Math.max(0f, Math.min(1f, pullProgress));
+            float visualBlend = Math.max(exp, pull * 0.72f);
             paint.setColor(ColorUtils.blendARGB((idleColor & 0x00FFFFFF) | (idleAlpha << 24),
-                    activeColor, expansion));
-            float width = idleWidth + expandedWidthDelta * expansion;
-            float inset = idleInset + edgeOffset;
+                    activeColor, visualBlend));
+            float width = idleWidth + expandedWidthDelta * expansion
+                    + dp(getContext(), 4.5f) * pull * (1f - exp);
+            float inset = idleInset + edgeOffset + dp(getContext(), 7.5f) * pull * (1f - exp);
             float x = left ? inset : getWidth() - inset - width;
-            float y = idleVerticalInset - idleInset * expansion;
+            float y = idleVerticalInset - idleInset * exp - dp(getContext(), 2f) * pull * (1f - exp);
             float radius = width / 2f;
             canvas.drawRoundRect(x, y, x + width, getHeight() - y, radius, radius, paint);
         }
@@ -497,9 +509,25 @@ public final class SidebarService extends Service implements SharedPreferences.O
                         main.removeCallbacks(longPress);
                         gesture = dx > touchSlop && dx > Math.abs(dy) ? OPENING : CANCELLED;
                     }
+                    if (gesture == OPENING) {
+                        float nextPull = Math.max(0f, Math.min(1f, dx / dp(getContext(), 34)));
+                        if (nextPull != pullProgress) {
+                            pullProgress = nextPull;
+                            invalidate();
+                        }
+                        if (!thresholdHapticFired && dx > dp(getContext(), 18)) {
+                            thresholdHapticFired = true;
+                            if (prefs.enabled(HAPTICS)) {
+                                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                            }
+                        } else if (thresholdHapticFired && dx < dp(getContext(), 14)) {
+                            thresholdHapticFired = false;
+                        }
+                    }
                     return true;
                 case MotionEvent.ACTION_UP:
                     main.removeCallbacks(longPress);
+                    thresholdHapticFired = false;
                     boolean repositioned = gesture == REPOSITIONING;
                     boolean open = (gesture == OPENING && dx > dp(getContext(), 18))
                             || (gesture == PRESSED && Math.hypot(dx, dy) <= touchSlop);
@@ -511,8 +539,11 @@ public final class SidebarService extends Service implements SharedPreferences.O
                         prefs.putPosition(span == 0 ? .5f : (lp.y - top) / (float) span);
                     }
                     gesture = IDLE; pointerId = MotionEvent.INVALID_POINTER_ID;
-                    if (open) performClick();
-                    else animateShape(false);
+                    if (open) {
+                        pullProgress = 0f;
+                        invalidate();
+                        performClick();
+                    } else animateShape(false);
                     return true;
                 case MotionEvent.ACTION_CANCEL:
                     cancelTouch();
@@ -524,6 +555,7 @@ public final class SidebarService extends Service implements SharedPreferences.O
         @Override protected void onDetachedFromWindow() {
             main.removeCallbacks(longPress);
             removeCallbacks(applyPosition); positionUpdatePending = false;
+            thresholdHapticFired = false; pullProgress = 0f;
             cancelShapeAnimation();
             gesture = IDLE; pointerId = MotionEvent.INVALID_POINTER_ID;
             super.onDetachedFromWindow();
