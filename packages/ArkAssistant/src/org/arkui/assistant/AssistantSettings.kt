@@ -22,12 +22,6 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -206,86 +200,78 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
             }
         }
     ) { padding ->
-        AnimatedContent(page, transitionSpec = {
-            val direction = if (targetState == "main") -1 else 1
-            (fadeIn(AssistantMotion.defaultEffectsSpec()) +
-                slideInHorizontally(AssistantMotion.fastSpatialSpec()) { direction * it / 8 }) togetherWith
-                (fadeOut(AssistantMotion.fastEffectsSpec()) +
-                    slideOutHorizontally(AssistantMotion.fastSpatialSpec()) { -direction * it / 12 })
-        }, label = "settings page") { selected ->
-            if (selected == "apps") BlockedAppsScreen(activity, blocked, padding) { apps ->
-                blocked = apps; store.setBlockedApps(apps)
-                if (TaskState.current.running) activity.stopService(Intent(activity, AssistantService::class.java))
-            } else key(selected) { Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).imePadding()
-                .padding(bottom = 32.dp)) {
-                if (selected == "providers") ProvidersScreen(config) { save(it) }
-                else if (selected == "main") {
-                    MainSwitchPreference(object : SwitchPreferenceModel {
-                        override val title = activity.getString(R.string.enabled)
-                        override val checked = { enabled }
-                        override val onCheckedChange: (Boolean) -> Unit = { checked ->
-                                if (!checked || config.valid()) {
-                                    enabled = checked; store.setEnabled(checked)
-                                    if (!checked) activity.stopService(Intent(activity, AssistantService::class.java))
-                                    else if (activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-                                        activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-                                } else message = activity.getString(R.string.invalid_config)
-                        }
-                    })
-                    Category(stringResource(R.string.provider)) {
-                        SettingsCell(R.string.select_provider, config.provider.name) { editing = "provider_picker" }
-                        SettingsCell(R.string.model, config.model.ifBlank { activity.getString(R.string.not_configured) }) {
-                            if (config.provider.models.isEmpty()) page = "providers" else editing = "model_picker"
-                        }
-                        SettingsCell(R.string.manage_providers, activity.getString(R.string.provider_count, config.providers.size)) { page = "providers" }
-                        SettingsCell(R.string.test_connection, message, enabled = !testing) { test() }
+        if (page == "apps") BlockedAppsScreen(activity, blocked, padding) { apps ->
+            blocked = apps; store.setBlockedApps(apps)
+            if (TaskState.current.running) activity.stopService(Intent(activity, AssistantService::class.java))
+        } else key(page) { Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).imePadding()
+            .padding(bottom = 32.dp)) {
+            if (page == "providers") ProvidersScreen(config) { save(it) }
+            else if (page == "main") {
+                MainSwitchPreference(object : SwitchPreferenceModel {
+                    override val title = activity.getString(R.string.enabled)
+                    override val checked = { enabled }
+                    override val onCheckedChange: (Boolean) -> Unit = { checked ->
+                            if (!checked || config.valid()) {
+                                enabled = checked; store.setEnabled(checked)
+                                if (!checked) activity.stopService(Intent(activity, AssistantService::class.java))
+                                else if (activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                                    activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+                            } else message = activity.getString(R.string.invalid_config)
                     }
-                    Category(stringResource(R.string.assistant_behavior)) {
-                        SwitchPreference(object : SwitchPreferenceModel {
-                            override val title = activity.getString(R.string.control)
-                            override val summary = { activity.getString(R.string.control_summary) }
-                            override val checked = { config.control }
-                            override val onCheckedChange: (Boolean) -> Unit = { save(config.copy(control = it)) }
-                        })
-                        SettingsCell(R.string.blocked_apps, activity.getString(R.string.blocked_count, blocked.size)) { page = "apps" }
+                })
+                Category(stringResource(R.string.provider)) {
+                    SettingsCell(R.string.select_provider, config.provider.name) { editing = "provider_picker" }
+                    SettingsCell(R.string.model, config.model.ifBlank { activity.getString(R.string.not_configured) }) {
+                        if (config.provider.models.isEmpty()) page = "providers" else editing = "model_picker"
                     }
-                    Category(stringResource(R.string.invoke_methods)) {
-                        shortcutTitles.forEach { (entry, title) ->
-                            SettingsCell(title, stringResource(shortcutActions.getValue(shortcuts.getValue(entry)))) {
-                                shortcutEditing = entry
-                            }
-                        }
-                    }
-                    Category(stringResource(R.string.advanced)) {
-                        SettingsCell(R.string.step_limit, if (config.steps == 0) activity.getString(R.string.unlimited_steps) else config.steps.toString()) { editing = "steps" }
-                        SettingsCell(R.string.default_assistant, "") {
-                            activity.startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS))
-                        }
-                        SettingsCell(R.string.add_tile, "") {
-                            activity.getSystemService(StatusBarManager::class.java).requestAddTileService(ComponentName(activity, AssistantTileService::class.java),
-                                activity.getString(R.string.app_name), android.graphics.drawable.Icon.createWithResource(activity, R.drawable.ic_assistant), activity.mainExecutor) { }
-                        }
-                    }
-                    Footer(stringResource(R.string.screen_disclosure))
-                } else {
-                    Category(stringResource(R.string.voice_system)) {
-                        SettingsCell(R.string.microphone_permission, "") {
-                            activity.requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 42)
-                        }
-                        SettingsCell(R.string.voice_system,
-                            activity.getString(if (SpeechRecognizer.isRecognitionAvailable(activity)) R.string.available else R.string.not_available)) {
-                            activity.startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS))
-                        }
-                    }
-                    Category(stringResource(R.string.voice_custom)) {
-                        SettingsCell(R.string.speech_endpoint, config.speechEndpoint.ifBlank { activity.getString(R.string.not_configured) }) { edit("speech_endpoint", config.speechEndpoint) }
-                        SettingsCell(R.string.model, config.speechModel) { edit("speech_model", config.speechModel) }
-                        SettingsCell(R.string.api_key, activity.getString(if (config.speechKey.isBlank()) R.string.not_configured else R.string.key_saved)) { edit("speech_key", config.speechKey) }
-                    }
-                    Footer(stringResource(R.string.voice_disclosure))
+                    SettingsCell(R.string.manage_providers, activity.getString(R.string.provider_count, config.providers.size)) { page = "providers" }
+                    SettingsCell(R.string.test_connection, message, enabled = !testing) { test() }
                 }
-            } }
-        }
+                Category(stringResource(R.string.assistant_behavior)) {
+                    SwitchPreference(object : SwitchPreferenceModel {
+                        override val title = activity.getString(R.string.control)
+                        override val summary = { activity.getString(R.string.control_summary) }
+                        override val checked = { config.control }
+                        override val onCheckedChange: (Boolean) -> Unit = { save(config.copy(control = it)) }
+                    })
+                    SettingsCell(R.string.blocked_apps, activity.getString(R.string.blocked_count, blocked.size)) { page = "apps" }
+                }
+                Category(stringResource(R.string.invoke_methods)) {
+                    shortcutTitles.forEach { (entry, title) ->
+                        SettingsCell(title, stringResource(shortcutActions.getValue(shortcuts.getValue(entry)))) {
+                            shortcutEditing = entry
+                        }
+                    }
+                }
+                Category(stringResource(R.string.advanced)) {
+                    SettingsCell(R.string.step_limit, if (config.steps == 0) activity.getString(R.string.unlimited_steps) else config.steps.toString()) { editing = "steps" }
+                    SettingsCell(R.string.default_assistant, "") {
+                        activity.startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS))
+                    }
+                    SettingsCell(R.string.add_tile, "") {
+                        activity.getSystemService(StatusBarManager::class.java).requestAddTileService(ComponentName(activity, AssistantTileService::class.java),
+                            activity.getString(R.string.app_name), android.graphics.drawable.Icon.createWithResource(activity, R.drawable.ic_assistant), activity.mainExecutor) { }
+                    }
+                }
+                Footer(stringResource(R.string.screen_disclosure))
+            } else {
+                Category(stringResource(R.string.voice_system)) {
+                    SettingsCell(R.string.microphone_permission, "") {
+                        activity.requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 42)
+                    }
+                    SettingsCell(R.string.voice_system,
+                        activity.getString(if (SpeechRecognizer.isRecognitionAvailable(activity)) R.string.available else R.string.not_available)) {
+                        activity.startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS))
+                    }
+                }
+                Category(stringResource(R.string.voice_custom)) {
+                    SettingsCell(R.string.speech_endpoint, config.speechEndpoint.ifBlank { activity.getString(R.string.not_configured) }) { edit("speech_endpoint", config.speechEndpoint) }
+                    SettingsCell(R.string.model, config.speechModel) { edit("speech_model", config.speechModel) }
+                    SettingsCell(R.string.api_key, activity.getString(if (config.speechKey.isBlank()) R.string.not_configured else R.string.key_saved)) { edit("speech_key", config.speechKey) }
+                }
+                Footer(stringResource(R.string.voice_disclosure))
+            }
+        } }
     }
     shortcutEditing?.let { entry ->
         AlertDialog(onDismissRequest = { shortcutEditing = null },
