@@ -24,13 +24,21 @@ import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.compat.annotation.UnsupportedAppUsage;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.content.res.TypedArray;
+import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.DrawableWrapper;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.IBinder;
+import android.provider.Settings;
 import android.transition.Transition;
 import android.transition.Transition.EpicenterCallback;
 import android.transition.Transition.TransitionListener;
@@ -47,6 +55,7 @@ import android.view.View;
 import android.view.View.OnAttachStateChangeListener;
 import android.view.View.OnTouchListener;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.ViewTreeObserver.OnGlobalLayoutListener;
@@ -60,6 +69,9 @@ import android.window.OnBackInvokedDispatcher;
 import android.window.WindowOnBackInvokedDispatcher;
 
 import com.android.internal.R;
+import com.android.internal.graphics.ColorUtils;
+import com.android.internal.graphics.drawable.BackgroundBlurDrawable;
+import com.android.internal.transition.GlassPopupReveal;
 
 import java.lang.ref.WeakReference;
 import java.util.List;
@@ -214,6 +226,9 @@ public class PopupWindow {
 
     private Transition mEnterTransition;
     private Transition mExitTransition;
+    private boolean mHasExplicitEnterTransition;
+    private boolean mHasExplicitExitTransition;
+    private boolean mUsesDefaultPopupBackground;
     private Rect mEpicenterBounds;
 
     @UnsupportedAppUsage
@@ -319,6 +334,7 @@ public class PopupWindow {
 
         final TypedArray a = context.obtainStyledAttributes(
                 attrs, R.styleable.PopupWindow, defStyleAttr, defStyleRes);
+        final int bgResId = a.getResourceId(R.styleable.PopupWindow_popupBackground, 0);
         final Drawable bg = a.getDrawable(R.styleable.PopupWindow_popupBackground);
         mElevation = a.getDimension(R.styleable.PopupWindow_popupElevation, 0);
         mOverlapAnchor = a.getBoolean(R.styleable.PopupWindow_overlapAnchor, false);
@@ -349,9 +365,10 @@ public class PopupWindow {
 
         a.recycle();
 
-        setEnterTransition(enterTransition);
-        setExitTransition(exitTransition);
+        mEnterTransition = enterTransition;
+        mExitTransition = exitTransition;
         setBackgroundDrawable(bg);
+        mUsesDefaultPopupBackground = bgResId == R.drawable.popup_background_material;
     }
 
     /**
@@ -440,6 +457,7 @@ public class PopupWindow {
      */
     public void setEnterTransition(@Nullable Transition enterTransition) {
         mEnterTransition = enterTransition;
+        mHasExplicitEnterTransition = true;
     }
 
     /**
@@ -463,6 +481,7 @@ public class PopupWindow {
      */
     public void setExitTransition(@Nullable Transition exitTransition) {
         mExitTransition = exitTransition;
+        mHasExplicitExitTransition = true;
     }
 
     /**
@@ -551,6 +570,7 @@ public class PopupWindow {
      */
     public void setBackgroundDrawable(Drawable background) {
         mBackground = background;
+        mUsesDefaultPopupBackground = false;
 
         // If this is a StateListDrawable, try to find and store the drawable to be
         // used when the drop-down is placed above its anchor view, and the one to be
@@ -1579,8 +1599,11 @@ public class PopupWindow {
 
         mWindowManager.addView(decorView, p);
 
-        if (mEnterTransition != null) {
-            decorView.requestEnterTransition(mEnterTransition);
+        final Transition enterTransition = mEnterTransition != null
+                ? mEnterTransition
+                : (shouldUseDefaultGlassTransition() ? new GlassPopupReveal() : null);
+        if (enterTransition != null) {
+            decorView.requestEnterTransition(enterTransition);
         }
     }
 
@@ -1625,7 +1648,7 @@ public class PopupWindow {
         p.softInputMode = mSoftInputMode;
         p.windowAnimations = computeAnimationResource();
 
-        if (mBackground != null) {
+        if (mBackground != null && !canApplyGlassBackground()) {
             p.format = mBackground.getOpacity();
         } else {
             p.format = PixelFormat.TRANSLUCENT;
@@ -1698,9 +1721,63 @@ public class PopupWindow {
         return curFlags;
     }
 
+    private boolean shouldUseDefaultGlassTransition() {
+        return mIsDropdown
+                && mAnimationStyle == ANIMATION_STYLE_DEFAULT
+                && mEnterTransition == null
+                && mExitTransition == null
+                && !mHasExplicitEnterTransition
+                && !mHasExplicitExitTransition;
+    }
+
+    private boolean canApplyGlassBackground() {
+        if (mContext == null || mWindowManager == null || mBackground == null
+                || !mWindowManager.isCrossWindowBlurEnabled()) {
+            return false;
+        }
+        if (mUsesDefaultPopupBackground) {
+            return true;
+        }
+        if (!mIsDropdown) {
+            return false;
+        }
+        return extractSolidRoundedGradient(mBackground) != null;
+    }
+
+    @Nullable
+    private GradientDrawable extractSolidRoundedGradient(@Nullable Drawable drawable) {
+        Drawable current = drawable;
+        while (current instanceof DrawableWrapper) {
+            current = ((DrawableWrapper) current).getDrawable();
+        }
+        if (!(current instanceof GradientDrawable)) {
+            return null;
+        }
+        final GradientDrawable gd = (GradientDrawable) current;
+        if (gd.getShape() != GradientDrawable.RECTANGLE) {
+            return null;
+        }
+        final ColorStateList fill = gd.getColor();
+        if (fill == null) {
+            return null;
+        }
+        final int color = fill.getDefaultColor();
+        if (Color.alpha(color) < 230) {
+            return null;
+        }
+        final float minRadius = 4f * mContext.getResources().getDisplayMetrics().density;
+        if (gd.getCornerRadius() < minRadius) {
+            return null;
+        }
+        return gd;
+    }
+
     @UnsupportedAppUsage
     private int computeAnimationResource() {
         if (mAnimationStyle == ANIMATION_STYLE_DEFAULT) {
+            if (shouldUseDefaultGlassTransition()) {
+                return 0;
+            }
             if (mIsDropdown) {
                 return mAboveAnchor
                         ? com.android.internal.R.style.Animation_DropDownUp
@@ -2052,7 +2129,9 @@ public class PopupWindow {
         // isAttachedToWindow() during execution of this method; however, we
         // can expect the OnAttachStateChangeListener to have been called prior
         // to executing this method, so we can rely on that instead.
-        final Transition exitTransition = mExitTransition;
+        final Transition exitTransition = mExitTransition != null
+                ? mExitTransition
+                : (shouldUseDefaultGlassTransition() ? new GlassPopupReveal() : null);
         if (exitTransition != null && decorView.isLaidOut()
                 && (mIsAnchorRootAttached || mAnchorRoot == null)) {
             // The decor view is non-interactive and non-IME-focusable during exit transitions.
@@ -2766,8 +2845,96 @@ public class PopupWindow {
     }
 
     private class PopupBackgroundView extends FrameLayout {
+        private BackgroundBlurDrawable mGlassBlurDrawable;
+
         public PopupBackgroundView(Context context) {
             super(context);
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            applyGlassBackdropIfNeeded();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (mGlassBlurDrawable != null) {
+                mGlassBlurDrawable.setVisible(false, false);
+                mGlassBlurDrawable = null;
+            }
+            super.onDetachedFromWindow();
+        }
+
+        private void applyGlassBackdropIfNeeded() {
+            if (mGlassBlurDrawable != null || !canApplyGlassBackground()
+                    || getViewRootImpl() == null) {
+                return;
+            }
+            final BackgroundBlurDrawable blur = getViewRootImpl().createBackgroundBlurDrawable();
+            if (blur == null) {
+                return;
+            }
+            final float density = mContext.getResources().getDisplayMetrics().density;
+            final GradientDrawable source = extractSolidRoundedGradient(mBackground);
+            final int surfaceColor;
+            final float cornerRadius;
+            if (source != null) {
+                final ColorStateList fill = source.getColor();
+                surfaceColor = fill != null
+                        ? fill.getColorForState(getDrawableState(), fill.getDefaultColor())
+                        : mContext.getColor(R.color.materialColorSurfaceContainerLow);
+                cornerRadius = source.getCornerRadius() > 0f
+                        ? source.getCornerRadius()
+                        : 20f * density;
+            } else {
+                surfaceColor = mContext.getColor(R.color.materialColorSurfaceContainerLow);
+                cornerRadius = 20f * density;
+            }
+
+            final boolean dark = ColorUtils.calculateLuminance(surfaceColor | 0xFF000000) < 0.35;
+            final boolean advanced = Settings.Global.getInt(
+                    mContext.getContentResolver(), "arkui_advanced_material", 1) != 0;
+            blur.setColor(Color.TRANSPARENT);
+            blur.setBlurRadius(Math.round(32f * density));
+            blur.setCornerRadius(cornerRadius);
+
+            final GradientDrawable overlay = new GradientDrawable();
+            overlay.setShape(GradientDrawable.RECTANGLE);
+            overlay.setColor(ColorUtils.setAlphaComponent(surfaceColor,
+                    advanced ? (dark ? 118 : 96) : (dark ? 182 : 164)));
+            overlay.setCornerRadius(cornerRadius);
+            overlay.setStroke(Math.max(1, Math.round(0.5f * density)),
+                    ColorUtils.setAlphaComponent(Color.WHITE,
+                            advanced ? (dark ? 48 : 128) : (dark ? 36 : 96)));
+
+            Drawable layered = new LayerDrawable(new Drawable[] { blur, overlay });
+            final Rect pad = new Rect();
+            final boolean hasInsets = mBackground != null && mBackground.getPadding(pad)
+                    && (pad.left != 0 || pad.top != 0 || pad.right != 0 || pad.bottom != 0);
+            if (hasInsets) {
+                layered = new InsetDrawable(layered, pad.left, pad.top, pad.right, pad.bottom);
+            }
+
+            mGlassBlurDrawable = blur;
+            setBackground(layered);
+            setOutlineAmbientShadowColor(Color.TRANSPARENT);
+            setOutlineSpotShadowColor(Color.TRANSPARENT);
+            setClipToOutline(true);
+            final float outlineRadius = cornerRadius;
+            final int padLeft = hasInsets ? pad.left : 0;
+            final int padTop = hasInsets ? pad.top : 0;
+            final int padRight = hasInsets ? pad.right : 0;
+            final int padBottom = hasInsets ? pad.bottom : 0;
+            setOutlineProvider(new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View view, Outline outline) {
+                    outline.setRoundRect(padLeft, padTop,
+                            Math.max(padLeft, view.getWidth() - padRight),
+                            Math.max(padTop, view.getHeight() - padBottom),
+                            outlineRadius);
+                }
+            });
         }
 
         @Override

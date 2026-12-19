@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Copyright (C) 2014 The Android Open Source Project
+     Modifications Copyright (C) 2026 The ArkUI Project
 
      Licensed under the Apache License, Version 2.0 (the "License");
      you may not use this file except in compliance with the License.
@@ -16,14 +17,23 @@
 
 <set xmlns:android="http://schemas.android.com/apk/res/android"
     android:shareInterpolator="false" >
+    <scale
+        android:fromXScale="0.86"
+        android:toXScale="1.0"
+        android:fromYScale="0.78"
+        android:toYScale="1.0"
+        android:pivotX="50%"
+        android:pivotY="50%"
+        android:interpolator="@interpolator/emphasized_decelerate"
+        android:duration="300" />
     <alpha
         android:fromAlpha="0.0"
         android:toAlpha="1.0"
-        android:interpolator="@interpolator/standard"
-        android:duration="@android:integer/config_activityDefaultDur" />
+        android:interpolator="@interpolator/emphasized_decelerate"
+        android:duration="160" />
     <translate
-        android:fromYDelta="@android:dimen/popup_enter_animation_from_y_delta"
+        android:fromYDelta="8dp"
         android:toYDelta="0"
-        android:interpolator="@interpolator/standard"
-        android:duration="@android:integer/config_activityDefaultDur" />
+        android:interpolator="@interpolator/emphasized_decelerate"
+        android:duration="300" />
 </set>
