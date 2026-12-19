@@ -1262,11 +1262,11 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
         float shadeExpandedFraction = mBarState == KEYGUARD
                 ? getLockscreenShadeDragProgress()
                 : mShadeExpandedFraction;
-        mShadeHeaderController.setQsVisible(mVisible
-                || (dualShade && mShadeExpandedFraction > 0f));
-        mShadeHeaderController.setSeparatedShadeExpansion(dualShade ? mShadeExpandedHeight : 0f);
-        mShadeHeaderController.setShadeExpandedFraction(shadeExpandedFraction);
-        mShadeHeaderController.setQsExpandedFraction(dualControlCenter ? 1f : qsExpansionFraction);
+        // Clipping determines mVisible. Publish one complete sample after it has been resolved.
+        mShadeHeaderController.setPanelExpansion(
+                mVisible || (dualShade && mShadeExpandedFraction > 0f),
+                dualShade ? mShadeExpandedHeight : 0f, shadeExpandedFraction,
+                dualControlCenter ? 1f : qsExpansionFraction);
 
         // Update the light bar
         mLightBarController.setQsExpanded(mFullyExpanded);

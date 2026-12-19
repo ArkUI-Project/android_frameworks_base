@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2022 The Android Open Source Project
- * Modified by the ArkUI Project in 2026 to follow the current battery view model API.
+ * Modified by the ArkUI Project in 2026 for battery view models and status bar handoff.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -142,6 +142,7 @@ class ShadeHeaderControllerTest : SysuiTestCase() {
     var viewAlpha = 1f
 
     private val systemIconsHoverContainer = LinearLayout(context)
+    private val headerSystemIcons = View(context)
     private lateinit var shadeHeaderController: ShadeHeaderController
     private lateinit var carrierIconSlots: List<String>
     private val configurationController = FakeConfigurationController()
@@ -165,6 +166,8 @@ class ShadeHeaderControllerTest : SysuiTestCase() {
             .thenReturn(statusIcons)
         whenever<View>(view.requireViewById(R.id.hover_system_icons_container))
             .thenReturn(systemIconsHoverContainer)
+        whenever<View>(view.requireViewById(R.id.shade_header_system_icons))
+            .thenReturn(headerSystemIcons)
 
         viewContext = Mockito.spy(context)
         whenever(view.context).thenReturn(viewContext)
@@ -248,6 +251,87 @@ class ShadeHeaderControllerTest : SysuiTestCase() {
         makeShadeVisible()
         shadeHeaderController.shadeExpandedFraction = 0.5f
         verify(view).setAlpha(ShadeInterpolation.getContentAlpha(0.5f))
+    }
+
+    private fun bindStatusBar(): Pair<View, TextView> {
+        val bar = LinearLayout(context).apply { id = R.id.status_bar_start_side_container }
+        val source = TextView(context).apply {
+            id = R.id.clock
+            text = "10:00"
+        }
+        bar.addView(source)
+        bar.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(96, View.MeasureSpec.EXACTLY),
+        )
+        bar.layout(0, 0, 1080, 96)
+        shadeHeaderController.setStatusBarView(bar)
+        return bar to source
+    }
+
+    @Test
+    fun separatedShade_switchPagesAndCancel_preservesCurrentStatusBarState() {
+        whenever(view.width).thenReturn(1080)
+        whenever(view.height).thenReturn(320)
+        val (bar, source) = bindStatusBar()
+        // The native owner changed these properties after attachment, before the pull.
+        val clip = Rect(0, 0, 120, 48)
+        source.clipBounds = clip
+        source.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        bar.transitionAlpha = 0.8f
+        bar.alpha = 0.7f
+        shadeHeaderController.setStandalonePanel(true, showingControlCenter = true)
+        Mockito.clearInvocations(clock)
+        shadeHeaderController.setPanelExpansion(true, 120f, 0.12f, 1f)
+
+        verify(clock).setAlpha(anyFloat())
+        verify(clock).setAlpha(0.5f)
+        assertThat(headerSystemIcons.alpha).isEqualTo(1f)
+        assertThat(bar.transitionAlpha).isWithin(0.001f).of(0.4f)
+        assertThat(source.clipBounds?.isEmpty).isTrue()
+
+        bar.alpha = 0.3f
+        shadeHeaderController.setStandalonePanel(true, showingControlCenter = false)
+        assertThat(source.clipBounds?.isEmpty).isTrue()
+        shadeHeaderController.setPanelExpansion(true, 500f, 0.5f, 0f)
+        verify(clock).setAlpha(1f)
+        assertThat(headerSystemIcons.alpha).isEqualTo(0f)
+        assertThat(bar.transitionAlpha).isEqualTo(0f)
+
+        shadeHeaderController.setPanelExpansion(true, 120f, 0.12f, 0f)
+        assertThat(bar.transitionAlpha).isWithin(0.001f).of(0.4f)
+        assertThat(bar.alpha).isEqualTo(0.3f)
+        shadeHeaderController.setPanelExpansion(false, 0f, 0f, 0f)
+        assertThat(bar.alpha).isEqualTo(0.3f)
+        assertThat(bar.transitionAlpha).isEqualTo(0.8f)
+        assertThat(source.clipBounds).isEqualTo(clip)
+        assertThat(source.importantForAccessibility).isEqualTo(View.IMPORTANT_FOR_ACCESSIBILITY_YES)
+    }
+
+    @Test
+    fun separatedShade_waitsForLayoutAndReleasesReplacedBar() {
+        val (bar, source) = bindStatusBar()
+        whenever(view.width).thenReturn(0)
+        whenever(view.height).thenReturn(320)
+        shadeHeaderController.setStandalonePanel(true, showingControlCenter = false)
+        shadeHeaderController.setPanelExpansion(true, 300f, 0.3f, 0f)
+        assertThat(source.clipBounds).isNull()
+        assertThat(bar.transitionAlpha).isEqualTo(1f)
+
+        whenever(view.width).thenReturn(1080)
+        source.layout(0, 0, source.width + 1, source.height)
+        assertThat(source.clipBounds?.isEmpty).isTrue()
+        assertThat(bar.transitionAlpha).isEqualTo(0f)
+
+        val (replacement, replacementClock) = bindStatusBar()
+        shadeHeaderController.clearStatusBarView(bar)
+        assertThat(source.clipBounds).isNull()
+        assertThat(bar.transitionAlpha).isEqualTo(1f)
+        assertThat(replacementClock.clipBounds?.isEmpty).isTrue()
+        assertThat(replacement.transitionAlpha).isEqualTo(0f)
+        shadeHeaderController.simulateViewDetached()
+        assertThat(replacementClock.clipBounds).isNull()
+        assertThat(replacement.transitionAlpha).isEqualTo(1f)
     }
 
     @Test
