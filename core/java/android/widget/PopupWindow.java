@@ -2906,7 +2906,7 @@ public class PopupWindow {
             overlay.setCornerRadius(cornerRadius);
             overlay.setStroke(Math.max(1, Math.round(0.5f * density)),
                     ColorUtils.setAlphaComponent(Color.WHITE,
-                            advanced ? (dark ? 48 : 128) : (dark ? 36 : 96)));
+                            advanced ? (dark ? 56 : 156) : (dark ? 40 : 108)));
 
             Drawable layered = new LayerDrawable(new Drawable[] { blur, overlay });
             final Rect pad = new Rect();
@@ -2918,8 +2918,10 @@ public class PopupWindow {
 
             mGlassBlurDrawable = blur;
             setBackground(layered);
-            setOutlineAmbientShadowColor(Color.TRANSPARENT);
-            setOutlineSpotShadowColor(Color.TRANSPARENT);
+            setOutlineAmbientShadowColor(
+                    ColorUtils.setAlphaComponent(Color.BLACK, dark ? 56 : 24));
+            setOutlineSpotShadowColor(
+                    ColorUtils.setAlphaComponent(Color.BLACK, dark ? 92 : 40));
             setClipToOutline(true);
             final float outlineRadius = cornerRadius;
             final int padLeft = hasInsets ? pad.left : 0;
