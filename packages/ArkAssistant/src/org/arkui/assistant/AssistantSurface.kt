@@ -3,11 +3,15 @@
 package org.arkui.assistant
 
 import android.content.Context
+import android.database.ContentObserver
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.view.SurfaceControl
 import android.view.View
 import android.view.ViewTreeObserver
@@ -67,6 +71,7 @@ internal enum class FrostedTone {
 
 internal val LocalAssistantBlur = staticCompositionLocalOf<AssistantBlurController?> { null }
 internal val LocalBlurEnabled = staticCompositionLocalOf { false }
+internal val LocalAdvancedMaterialEnabled = staticCompositionLocalOf { true }
 
 @Composable
 internal fun AssistantTheme(content: @Composable () -> Unit) {
@@ -105,24 +110,28 @@ internal fun rememberGlowPalette(): GlowPalette {
     }
 }
 
-internal fun ColorScheme.frostedContainerColor(tone: FrostedTone, blurEnabled: Boolean): Color {
+internal fun ColorScheme.frostedContainerColor(
+    tone: FrostedTone,
+    blurEnabled: Boolean,
+    advancedMaterial: Boolean = false,
+): Color {
     val dark = background.luminance() < 0.5f
+    if (!blurEnabled) {
+        return when (tone) {
+            FrostedTone.Sheet -> surfaceContainerLow.copy(alpha = 0.97f)
+            FrostedTone.Card, FrostedTone.Pill -> surfaceContainerHigh.copy(alpha = 0.96f)
+        }
+    }
     return when (tone) {
-        FrostedTone.Sheet -> if (blurEnabled) {
-            surfaceContainerLow.copy(alpha = if (dark) 0.76f else 0.70f)
-        } else {
-            surfaceContainerLow.copy(alpha = 0.97f)
-        }
-        FrostedTone.Card -> if (blurEnabled) {
-            surfaceContainerLow.copy(alpha = if (dark) 0.72f else 0.64f)
-        } else {
-            surfaceContainerHigh.copy(alpha = 0.96f)
-        }
-        FrostedTone.Pill -> if (blurEnabled) {
-            surfaceContainerLowest.copy(alpha = if (dark) 0.70f else 0.62f)
-        } else {
-            surfaceContainerHigh.copy(alpha = 0.96f)
-        }
+        FrostedTone.Sheet -> surfaceContainerLow.copy(
+            alpha = if (dark) (if (advancedMaterial) 0.70f else 0.76f) else (if (advancedMaterial) 0.64f else 0.70f),
+        )
+        FrostedTone.Card -> surfaceContainerLow.copy(
+            alpha = if (dark) (if (advancedMaterial) 0.64f else 0.72f) else (if (advancedMaterial) 0.56f else 0.64f),
+        )
+        FrostedTone.Pill -> surfaceContainerLowest.copy(
+            alpha = if (dark) (if (advancedMaterial) 0.62f else 0.70f) else (if (advancedMaterial) 0.54f else 0.62f),
+        )
     }
 }
 
@@ -176,6 +185,8 @@ internal data class BlurSurfaceEntry(
  */
 internal class AssistantBlurController {
     var blurEnabled by mutableStateOf(false)
+        internal set
+    var advancedMaterialEnabled by mutableStateOf(true)
         internal set
 
     private val entries = LinkedHashMap<Any, BlurSurfaceEntry>()
@@ -307,8 +318,9 @@ internal fun AssistantFrostedSurface(
     content: @Composable () -> Unit,
 ) {
     val blurEnabled = LocalBlurEnabled.current && blurEnabledOverride
+    val advancedMaterial = LocalAdvancedMaterialEnabled.current && blurEnabled
     val scheme = MaterialTheme.colorScheme
-    val containerColor = scheme.frostedContainerColor(tone, blurEnabled)
+    val containerColor = scheme.frostedContainerColor(tone, blurEnabled, advancedMaterial)
     val resolvedContentColor = contentColor ?: contentColorFor(containerColor)
     val shape = remember(topStart, topEnd, bottomEnd, bottomStart) {
         RoundedCornerShape(topStart = topStart, topEnd = topEnd, bottomEnd = bottomEnd, bottomStart = bottomStart)
@@ -364,6 +376,15 @@ internal class AssistantBackdropView(
         controller.blurEnabled = enabled
         invalidate()
     }
+    private val materialObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            controller.advancedMaterialEnabled = readAdvancedMaterialEnabled()
+            invalidate()
+        }
+    }
+
+    private fun readAdvancedMaterialEnabled(): Boolean =
+        Settings.Global.getInt(context.contentResolver, "arkui_advanced_material", 1) != 0
 
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
         val root = viewRootImpl
@@ -468,6 +489,10 @@ internal class AssistantBackdropView(
         observer = viewTreeObserver.also { it.addOnPreDrawListener(preDraw) }
         manager.addCrossWindowBlurEnabledListener(context.mainExecutor, blurEnabledListener)
         controller.blurEnabled = manager.isCrossWindowBlurEnabled
+        controller.advancedMaterialEnabled = readAdvancedMaterialEnabled()
+        context.contentResolver.registerContentObserver(
+            Settings.Global.getUriFor("arkui_advanced_material"), false, materialObserver,
+        )
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -497,6 +522,7 @@ internal class AssistantBackdropView(
     }
 
     override fun onDetachedFromWindow() {
+        context.contentResolver.unregisterContentObserver(materialObserver)
         manager.removeCrossWindowBlurEnabledListener(blurEnabledListener)
         observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(preDraw)
         observer = null

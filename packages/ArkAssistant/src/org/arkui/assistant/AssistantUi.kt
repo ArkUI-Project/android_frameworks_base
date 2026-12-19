@@ -245,7 +245,9 @@ internal fun AssistantDrawer(host: AssistantOverlay) {
         label = "backdrop color",
     )
     val showComposer = !task.running || host.supplement
-    val targetSheetColor = MaterialTheme.colorScheme.frostedContainerColor(FrostedTone.Sheet, blurEnabled)
+    val targetSheetColor = MaterialTheme.colorScheme.frostedContainerColor(
+        FrostedTone.Sheet, blurEnabled, LocalAdvancedMaterialEnabled.current && blurEnabled,
+    )
     val panelColor = animateColorAsState(
         targetValue = if (sheet) targetSheetColor else targetSheetColor.copy(alpha = 0f),
         animationSpec = AssistantMotion.effects(),

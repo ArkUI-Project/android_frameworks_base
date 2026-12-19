@@ -201,6 +201,7 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
                         CompositionLocalProvider(
                             LocalAssistantBlur provides blurController,
                             LocalBlurEnabled provides blurController.blurEnabled,
+                            LocalAdvancedMaterialEnabled provides blurController.advancedMaterialEnabled,
                         ) {
                             var attached by remember { mutableStateOf(false) }
                             LaunchedEffect(Unit) { attached = true }
@@ -237,6 +238,7 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
                         CompositionLocalProvider(
                             LocalAssistantBlur provides blurController,
                             LocalBlurEnabled provides blurController.blurEnabled,
+                            LocalAdvancedMaterialEnabled provides blurController.advancedMaterialEnabled,
                         ) {
                             PowerMenuHoldHint(powerMenuDeadline)
                         }

@@ -28,6 +28,7 @@ import android.net.ConnectivityManager;
 import android.os.PowerManager;
 import android.os.RemoteCallbackList;
 import android.os.RemoteException;
+import android.os.SystemProperties;
 import android.provider.Settings;
 import android.view.ICrossWindowBlurEnabledListener;
 import android.view.TunnelModeEnabledListener;
@@ -38,6 +39,9 @@ import android.view.TunnelModeEnabledListener;
  * blur enabled state changes.
  */
 final class BlurController {
+    private static final String ADVANCED_MATERIAL_SETTING = "arkui_advanced_material";
+    private static final String ADVANCED_MATERIAL_PROP = "persist.sys.arkui.advanced_material";
+
     private final Context mContext;
     private final RemoteCallbackList<ICrossWindowBlurEnabledListener>
             mBlurEnabledListeners = new RemoteCallbackList<>();
@@ -48,6 +52,9 @@ final class BlurController {
     private boolean mInPowerSaveMode;
     private boolean mDisabledByThermal;
     private boolean mBlurDisabledSetting;
+    private boolean mAdvancedMaterialSetting;
+    private boolean mAdvancedMaterialApplied;
+    private boolean mAdvancedMaterialInitialized;
     private boolean mTunnelModeEnabled = false;
 
     private TunnelModeEnabledListener mTunnelModeListener =
@@ -86,10 +93,34 @@ final class BlurController {
                         // onChange always gets called on the same thread, so there is no
                         // multi-threaded execution here. Thus, we don't have to hold mLock here.
                         mBlurDisabledSetting = getBlurDisabledSetting();
+
+        context.getContentResolver().registerContentObserver(
+                Settings.Global.getUriFor(ADVANCED_MATERIAL_SETTING), false,
+                new ContentObserver(null) {
+                    @Override
+                    public void onChange(boolean selfChange) {
+                        super.onChange(selfChange);
+                        mAdvancedMaterialSetting = getAdvancedMaterialSetting();
+                        updateBlurEnabled();
+                    }
+                });
+        mAdvancedMaterialSetting = getAdvancedMaterialSetting();
                         updateBlurEnabled();
                     }
                 });
         mBlurDisabledSetting = getBlurDisabledSetting();
+
+        context.getContentResolver().registerContentObserver(
+                Settings.Global.getUriFor(ADVANCED_MATERIAL_SETTING), false,
+                new ContentObserver(null) {
+                    @Override
+                    public void onChange(boolean selfChange) {
+                        super.onChange(selfChange);
+                        mAdvancedMaterialSetting = getAdvancedMaterialSetting();
+                        updateBlurEnabled();
+                    }
+                });
+        mAdvancedMaterialSetting = getAdvancedMaterialSetting();
 
         powerManager.addThermalStatusListener((status) -> {
             mDisabledByThermal = status >= THERMAL_STATUS_SEVERE;
@@ -121,6 +152,12 @@ final class BlurController {
         synchronized (mLock) {
             final boolean newEnabled = CROSS_WINDOW_BLUR_SUPPORTED && !mBlurDisabledSetting
                     && !mInPowerSaveMode && !mTunnelModeEnabled && !mDisabledByThermal;
+            final boolean newAdvancedMaterial = newEnabled && mAdvancedMaterialSetting;
+            if (!mAdvancedMaterialInitialized || mAdvancedMaterialApplied != newAdvancedMaterial) {
+                mAdvancedMaterialInitialized = true;
+                mAdvancedMaterialApplied = newAdvancedMaterial;
+                SystemProperties.set(ADVANCED_MATERIAL_PROP, newAdvancedMaterial ? "1" : "0");
+            }
             if (mBlurEnabled == newEnabled) {
                 return;
             }
@@ -146,5 +183,10 @@ final class BlurController {
     private boolean getBlurDisabledSetting() {
         return Settings.Global.getInt(mContext.getContentResolver(),
                 Settings.Global.DISABLE_WINDOW_BLURS, 0) == 1;
+    }
+
+    private boolean getAdvancedMaterialSetting() {
+        return Settings.Global.getInt(mContext.getContentResolver(),
+                ADVANCED_MATERIAL_SETTING, 1) != 0;
     }
 }
