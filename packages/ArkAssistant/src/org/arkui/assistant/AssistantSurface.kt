@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import java.util.LinkedHashMap
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Matches ArkUI's frosted surface proportions (Launcher LiveFrostedBackdrop / FrostedSurfaceDrawable):
@@ -356,7 +357,7 @@ internal class AssistantBackdropView(
     private val controller: AssistantBlurController,
 ) : View(context) {
     private val manager = context.getSystemService(WindowManager::class.java)
-    private val scrimPaint = Paint()
+    private val scrimPaint = Paint(Paint.DITHER_FLAG)
     private val surfaceOrigin = IntArray(2)
     private var observer: ViewTreeObserver? = null
     private var appliedLayerId = -1
@@ -404,6 +405,11 @@ internal class AssistantBackdropView(
         true
     }
 
+    private fun progressiveDepth(bottom: Float): Float {
+        val depthDp = if (controller.voiceMode) 320f else 280f
+        return minOf(bottom, resources.displayMetrics.density * depthDp)
+    }
+
     private fun buildRegions(): Array<FloatArray> {
         if (!controller.blurEnabled || width <= 0 || height <= 0) return emptyArray()
         getLocationInSurface(surfaceOrigin)
@@ -414,22 +420,25 @@ internal class AssistantBackdropView(
         val density = resources.displayMetrics.density
         val list = ArrayList<FloatArray>(controller.activeEntries().size + 1)
 
-        // 1. Progressive bottom-edge bokeh ramp (samples original blurInput in SkiaRenderEngine).
-        val progressiveAlpha = (controller.overlayStrength * controller.ambientStrength).coerceIn(0f, 1f)
-        if (progressiveAlpha > 0.01f) {
+        // 1. Progressive bottom-edge bokeh ramp: scale radius with strength at full alpha so
+        // invocation/dismissal grows blur smoothly instead of crossfading a full-radius blur seam.
+        val progressiveStrength = (controller.overlayStrength * controller.ambientStrength).coerceIn(0f, 1f)
+        if (progressiveStrength > 0.005f) {
             val bottom = (maxH - controller.bottomInset).coerceAtLeast(0f)
-            val depth = minOf(bottom, density * if (controller.voiceMode) 300f else 210f)
+            val depth = progressiveDepth(bottom)
             if (depth > 1f) {
                 val radiusDp = if (controller.voiceMode) {
                     AssistantGlassDefaults.VoiceProgressiveRadius.value
                 } else {
                     AssistantGlassDefaults.AmbientProgressiveRadius.value
                 }
-                val radius = (density * radiusDp).toInt().coerceIn(1, 256).toFloat()
-                list.add(floatArrayOf(
-                    radius, progressiveAlpha, ox, oy + bottom - depth, ox + maxW, oy + bottom,
-                    0f, 0f, 0f, 0f, 1f,
-                ))
+                val radius = (density * radiusDp * progressiveStrength).roundToInt().coerceIn(0, 256)
+                if (radius > 0) {
+                    list.add(floatArrayOf(
+                        radius.toFloat(), 1f, ox, oy + bottom - depth, ox + maxW, oy + bottom,
+                        0f, 0f, 0f, 0f, 1f,
+                    ))
+                }
             }
         }
 
@@ -501,19 +510,24 @@ internal class AssistantBackdropView(
         val strength = (controller.overlayStrength * controller.ambientStrength).coerceIn(0f, 1f)
         if (strength <= 0.01f) return
         val bottom = (height - controller.bottomInset).coerceAtLeast(0).toFloat()
-        val depth = minOf(bottom, resources.displayMetrics.density * 210f)
+        val depth = progressiveDepth(bottom)
         if (depth <= 0f) return
         val top = bottom - depth
         val rgb = controller.scrimColor and 0x00ffffff
         val blurred = controller.blurEnabled
         scrimPaint.alpha = (strength * 255).toInt()
         if (gradientTop != top || gradientBottom != bottom || gradientColor != rgb || gradientBlurred != blurred) {
-            val midAlpha = if (blurred) 0x10000000 else 0x24000000
-            val endAlpha = if (blurred) 0x42000000 else 0x78000000
+            val maxAlpha = if (blurred) 0x3e else 0x76
+            val stops = floatArrayOf(0f, 0.16f, 0.32f, 0.50f, 0.68f, 0.85f, 1f)
+            val weights = floatArrayOf(0f, 0.015f, 0.06f, 0.16f, 0.34f, 0.64f, 1f)
+            val colors = IntArray(stops.size) { index ->
+                val a = (maxAlpha * weights[index]).roundToInt().coerceIn(0, 0xff)
+                (a shl 24) or rgb
+            }
             scrimPaint.shader = LinearGradient(
                 0f, top, 0f, bottom,
-                intArrayOf(rgb, rgb or midAlpha, rgb or endAlpha),
-                floatArrayOf(0f, 0.42f, 1f),
+                colors,
+                stops,
                 Shader.TileMode.CLAMP,
             )
             gradientTop = top; gradientBottom = bottom; gradientColor = rgb; gradientBlurred = blurred
