@@ -1236,11 +1236,13 @@ public class Transitions implements RemoteCallable<Transitions>,
         if (fullFinish != null && !track.mReadyTransitions.isEmpty()) {
             final ActiveTransition next = track.mReadyTransitions.get(0);
             final Runnable finishInWm = () -> finishTransitionInWm(active, wct);
-            if (!next.mAborted && next.mStartT != null && next.mHandler != null
-                    && next.mHandler.deferStartingAnimation(next.mToken, next.mInfo,
+            final TransitionHandler handoffHandler =
+                    next.mHandler != null ? next.mHandler : mDefaultTransitionHandler;
+            if (!next.mAborted && next.mStartT != null && handoffHandler != null
+                    && handoffHandler.deferStartingAnimation(next.mToken, next.mInfo,
                             active.mInfo, finishInWm)) {
-                // Preserve ordering: old finish, new hierarchy, then the gesture's first frame.
-                // Applying old finish alone would expose the task at its fullscreen bounds.
+                // Preserve ordering: old finish, new hierarchy, then the next transition's first
+                // frame. Applying old finish alone would expose surfaces at identity bounds.
                 fullFinish.merge(next.mStartT);
                 next.mStartT.merge(fullFinish);
                 next.mFinishPredecessor = finishInWm;

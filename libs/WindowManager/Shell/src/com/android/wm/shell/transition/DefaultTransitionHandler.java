@@ -1,5 +1,5 @@
 /*
- * Modified by the ArkUI Project in 2026 for native small-window support.
+ * Modified by the ArkUI Project in 2026 for native small-window support and interruptible page transitions.
  * Copyright (C) 2021 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -26,6 +26,7 @@ import static android.app.ActivityOptions.ANIM_SCALE_UP;
 import static android.app.ActivityOptions.ANIM_SCENE_TRANSITION;
 import static android.app.ActivityOptions.ANIM_THUMBNAIL_SCALE_DOWN;
 import static android.app.ActivityOptions.ANIM_THUMBNAIL_SCALE_UP;
+import static android.app.ActivityTaskManager.INVALID_TASK_ID;
 import static android.app.WindowConfiguration.ACTIVITY_TYPE_DREAM;
 import static android.app.WindowConfiguration.WINDOWING_MODE_MULTI_WINDOW;
 import static android.app.WindowConfiguration.WINDOWING_MODE_PINNED;
@@ -67,7 +68,9 @@ import static com.android.internal.policy.TransitionAnimation.WALLPAPER_TRANSITI
 import static com.android.internal.policy.TransitionAnimation.WALLPAPER_TRANSITION_NONE;
 import static com.android.internal.policy.TransitionAnimation.WALLPAPER_TRANSITION_OPEN;
 import static com.android.wm.shell.Flags.enableDynamicInsetsForAppLaunch;
+import static com.android.wm.shell.transition.DefaultSurfaceAnimator.buildContinuitySurfaceAnimation;
 import static com.android.wm.shell.transition.DefaultSurfaceAnimator.buildSurfaceAnimation;
+import static com.android.wm.shell.transition.DefaultSurfaceAnimator.buildTrackedSurfaceAnimation;
 import static com.android.wm.shell.transition.TransitionAnimationHelper.getTransitionBackgroundColorIfSet;
 import static com.android.wm.shell.transition.TransitionAnimationHelper.getTransitionTypeFromInfo;
 import static com.android.wm.shell.transition.TransitionAnimationHelper.isCoveredByOpaqueFullscreenChange;
@@ -82,6 +85,7 @@ import android.app.ActivityManager;
 import android.app.ActivityThread;
 import android.app.admin.DevicePolicyManager;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -92,6 +96,7 @@ import android.graphics.drawable.Drawable;
 import android.hardware.HardwareBuffer;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.SystemClock;
 import android.os.UserHandle;
 import android.util.ArrayMap;
 import android.view.SurfaceControl;
@@ -100,6 +105,7 @@ import android.view.animation.Animation;
 import android.window.TransitionInfo;
 import android.window.TransitionMetrics;
 import android.window.TransitionRequestInfo;
+import android.window.WindowContainerToken;
 import android.window.WindowContainerTransaction;
 
 import com.android.internal.R;
@@ -121,6 +127,8 @@ import com.android.wm.shell.shared.TransactionPool;
 import com.android.wm.shell.shared.TransitionUtil;
 import com.android.wm.shell.shared.animation.Interpolators;
 import com.android.wm.shell.sysui.ShellInit;
+import com.android.wm.shell.transition.DefaultSurfaceAnimator.SurfaceAnimState;
+import com.android.wm.shell.transition.DefaultSurfaceAnimator.SurfaceAnimatorHandle;
 
 import java.util.ArrayList;
 import java.util.NoSuchElementException;
@@ -129,6 +137,50 @@ import java.util.NoSuchElementException;
 public class DefaultTransitionHandler implements Transitions.TransitionHandler {
     private static final int MAX_ANIMATION_DURATION = 1500;
     private static final int SIZE_CHANGE_ANIMATION_DURATION = 400;
+    private static final long INTERRUPT_STATE_TTL_MS = 450L;
+
+    private static final class RunningAnimEntry {
+        @NonNull final SurfaceAnimatorHandle handle;
+        @Nullable final WindowContainerToken containerToken;
+        @Nullable final ComponentName activityComponent;
+        final int taskId;
+        final int displayId;
+
+        RunningAnimEntry(@NonNull SurfaceAnimatorHandle handle,
+                @Nullable WindowContainerToken containerToken,
+                @Nullable ComponentName activityComponent, int taskId, int displayId) {
+            this.handle = handle;
+            this.containerToken = containerToken;
+            this.activityComponent = activityComponent;
+            this.taskId = taskId;
+            this.displayId = displayId;
+        }
+    }
+
+    private static final class RunningTransition {
+        final ArrayList<RunningAnimEntry> entries = new ArrayList<>();
+        boolean interrupted;
+    }
+
+    private static final class CapturedSurfaceState {
+        @Nullable final WindowContainerToken containerToken;
+        @Nullable final ComponentName activityComponent;
+        final int taskId;
+        final int displayId;
+        @NonNull final SurfaceAnimState state;
+        final long capturedAtMs;
+
+        CapturedSurfaceState(@Nullable WindowContainerToken containerToken,
+                @Nullable ComponentName activityComponent, int taskId, int displayId,
+                @NonNull SurfaceAnimState state, long capturedAtMs) {
+            this.containerToken = containerToken;
+            this.activityComponent = activityComponent;
+            this.taskId = taskId;
+            this.displayId = displayId;
+            this.state = state;
+            this.capturedAtMs = capturedAtMs;
+        }
+    }
 
     private final TransactionPool mTransactionPool;
     private final DisplayController mDisplayController;
@@ -142,6 +194,10 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
 
     /** Keeps track of the currently-running animations associated with each transition. */
     private final ArrayMap<IBinder, ArrayList<Animator>> mAnimations = new ArrayMap<>();
+    private final ArrayMap<IBinder, RunningTransition> mRunningTransitions = new ArrayMap<>();
+    private final ArrayMap<IBinder, ArrayList<CapturedSurfaceState>> mPendingInterruptStates =
+            new ArrayMap<>();
+    private final ArrayMap<IBinder, Runnable> mPendingFinishPredecessors = new ArrayMap<>();
 
     private final CounterRotatorHelper mRotator = new CounterRotatorHelper();
     private final Rect mInsets = new Rect(0, 0, 0, 0);
@@ -342,10 +398,15 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
             @NonNull Transitions.TransitionFinishCallback finishCallback) {
         ProtoLog.v(ShellProtoLogGroup.WM_SHELL_TRANSITIONS,
                 "start default transition animation, info = %s", info);
+        pruneStaleInterruptStates();
+        final ArrayList<CapturedSurfaceState> interruptedStates =
+                mPendingInterruptStates.remove(transition);
+        final Runnable finishPredecessor = mPendingFinishPredecessors.remove(transition);
         // If keyguard goes away, we should loadKeyguardExitAnimation. Otherwise this just
         // immediately finishes since there is no animation for screen-wake.
         if (info.getType() == WindowManager.TRANSIT_WAKE && !info.isKeyguardGoingAway()) {
             startTransaction.apply();
+            if (finishPredecessor != null) finishPredecessor.run();
             finishCallback.onTransitionFinished(null /* wct */);
             return true;
         }
@@ -354,6 +415,7 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
                 || TransitionUtil.isAllOrderOnly(info)
                 || (info.getFlags() & WindowManager.TRANSIT_FLAG_INVISIBLE) != 0) {
             startTransaction.apply();
+            if (finishPredecessor != null) finishPredecessor.run();
             // As a contract, finishTransaction should only be applied in Transitions#onFinish
             finishCallback.onTransitionFinished(null /* wct */);
             return true;
@@ -364,7 +426,9 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
                     + transition);
         }
         final ArrayList<Animator> animations = new ArrayList<>();
+        final RunningTransition runningTransition = new RunningTransition();
         mAnimations.put(transition, animations);
+        mRunningTransitions.put(transition, runningTransition);
 
         final boolean isTaskTransition = com.android.window.flags.Flags.transitionHandlerCujTags()
                 && isTaskTransition(info);
@@ -375,6 +439,7 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
                 mInteractionJankMonitor.end(CUJ_DEFAULT_TASK_TO_TASK_ANIMATION);
             }
             mAnimations.remove(transition);
+            mRunningTransitions.remove(transition);
             if (!Flags.releaseAllTransitionSurfaces()) {
                 info.releaseAllSurfaces();
             }
@@ -670,11 +735,30 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
                     leash.release();
                 }
 
-                buildSurfaceAnimation(animations, a, change.getLeash(), onAnimFinish,
-                        mTransactionPool, mMainExecutor, animRelOffset, cornerRadius, clipRect,
+                final TransitionAnimationHelper.RoundedContentPerDisplay roundedBounds =
                         isTask || isActivity
                                 ? mRoundedContentBounds.forDisplay(change.getEndDisplayId())
-                                : null);
+                                : null;
+                final SurfaceAnimState interruptedState =
+                        consumeInterruptedState(interruptedStates, change);
+                SurfaceAnimatorHandle handle = null;
+                if (interruptedState != null && mTransitionAnimationScaleSetting > 0f) {
+                    handle = buildContinuitySurfaceAnimation(animations, a, change.getLeash(),
+                            interruptedState, onAnimFinish, mTransactionPool, mMainExecutor,
+                            animRelOffset, cornerRadius, clipRect, roundedBounds,
+                            startTransaction);
+                }
+                if (handle == null) {
+                    final SurfaceControl.Transaction initialT =
+                            finishPredecessor != null ? startTransaction : null;
+                    handle = buildTrackedSurfaceAnimation(animations, a, change.getLeash(),
+                            onAnimFinish, mTransactionPool, mMainExecutor, animRelOffset,
+                            cornerRadius, clipRect, roundedBounds, initialT);
+                }
+                runningTransition.entries.add(new RunningAnimEntry(
+                        handle, change.getContainer(), change.getActivityComponent(),
+                        isTask ? change.getTaskInfo().taskId : INVALID_TASK_ID,
+                        change.getEndDisplayId()));
 
                 final TransitionInfo.AnimationOptions options = change.getAnimationOptions();
                 if (options != null) {
@@ -689,6 +773,9 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
         }
 
         startTransaction.apply();
+        if (finishPredecessor != null) {
+            finishPredecessor.run();
+        }
 
         final boolean hasAnimations = !animations.isEmpty();
         if (hasAnimations) {
@@ -843,11 +930,154 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
             @NonNull SurfaceControl.Transaction finishT,
             @NonNull IBinder mergeTarget,
             @NonNull Transitions.TransitionFinishCallback finishCallback) {
-        ArrayList<Animator> anims = mAnimations.get(mergeTarget);
+        final ArrayList<Animator> anims = mAnimations.get(mergeTarget);
         if (anims == null) return;
+        final RunningTransition running = mRunningTransitions.get(mergeTarget);
+        if (running != null && !running.interrupted && !running.entries.isEmpty()
+                && isInterruptiblePageTransition(info)) {
+            running.interrupted = true;
+            final long now = SystemClock.uptimeMillis();
+            final ArrayList<CapturedSurfaceState> captured =
+                    new ArrayList<>(running.entries.size());
+            final ArrayList<Animator> trackedAnimators = new ArrayList<>(running.entries.size());
+            for (int i = running.entries.size() - 1; i >= 0; --i) {
+                final RunningAnimEntry entry = running.entries.get(i);
+                final SurfaceAnimState state = entry.handle.getLastState();
+                if (state != null) {
+                    captured.add(new CapturedSurfaceState(
+                            entry.containerToken, entry.activityComponent,
+                            entry.taskId, entry.displayId, state, now));
+                }
+                entry.handle.skipEndSnap.set(true);
+                trackedAnimators.add(entry.handle.animator);
+            }
+            if (!captured.isEmpty()) {
+                mPendingInterruptStates.put(transition, captured);
+            }
+            for (int i = anims.size() - 1; i >= 0; --i) {
+                final Animator anim = anims.get(i);
+                if (trackedAnimators.contains(anim)) {
+                    mAnimExecutor.execute(anim::cancel);
+                } else {
+                    mAnimExecutor.execute(anim::end);
+                }
+            }
+            return;
+        }
         for (int i = anims.size() - 1; i >= 0; --i) {
             final Animator anim = anims.get(i);
             mAnimExecutor.execute(anim::end);
+        }
+    }
+
+    @Override
+    public boolean deferStartingAnimation(@NonNull IBinder transition,
+            @NonNull TransitionInfo info, @NonNull TransitionInfo previousInfo,
+            @NonNull Runnable onStartApplied) {
+        if (!mPendingInterruptStates.containsKey(transition)
+                || !isInterruptiblePageTransition(info)) {
+            return false;
+        }
+        mPendingFinishPredecessors.put(transition, onStartApplied);
+        return true;
+    }
+
+    private boolean isInterruptiblePageTransition(@NonNull TransitionInfo info) {
+        final int type = info.getType();
+        if (!TransitionUtil.isOpeningType(type) && !TransitionUtil.isClosingType(type)) {
+            return false;
+        }
+        if (isDreamTransition(info) || isAnimationsDisabledForAnyDisplay(info)
+                || TransitionUtil.isAllNoAnimation(info) || TransitionUtil.isAllOrderOnly(info)
+                || (info.getFlags() & WindowManager.TRANSIT_FLAG_INVISIBLE) != 0
+                || getWallpaperTransitType(info) != WALLPAPER_TRANSITION_NONE) {
+            return false;
+        }
+        boolean hasPageChange = false;
+        for (int i = info.getChanges().size() - 1; i >= 0; --i) {
+            final TransitionInfo.Change change = info.getChanges().get(i);
+            if (change.hasFlags(FLAG_IS_DISPLAY)
+                    && change.getStartRotation() != change.getEndRotation()) {
+                return false;
+            }
+            final ActivityManager.RunningTaskInfo taskInfo = change.getTaskInfo();
+            if (taskInfo != null) {
+                final int mode = taskInfo.getWindowingMode();
+                if (mode == WINDOWING_MODE_PINNED
+                        || android.app.WindowConfiguration.isPopUpWindowMode(mode)) {
+                    return false;
+                }
+            }
+            if (TransitionInfo.isIndependent(change, info)
+                    && (change.getActivityComponent() != null || taskInfo != null)
+                    && (TransitionUtil.isOpeningType(change.getMode())
+                            || TransitionUtil.isClosingType(change.getMode()))) {
+                hasPageChange = true;
+            }
+        }
+        return hasPageChange;
+    }
+
+    @Nullable
+    private static SurfaceAnimState consumeInterruptedState(
+            @Nullable ArrayList<CapturedSurfaceState> states,
+            @NonNull TransitionInfo.Change change) {
+        if (states == null || states.isEmpty()) {
+            return null;
+        }
+        final long now = SystemClock.uptimeMillis();
+        final WindowContainerToken token = change.getContainer();
+        if (token != null) {
+            for (int i = states.size() - 1; i >= 0; --i) {
+                final CapturedSurfaceState candidate = states.get(i);
+                if (token.equals(candidate.containerToken)) {
+                    states.remove(i);
+                    return now - candidate.capturedAtMs <= INTERRUPT_STATE_TTL_MS
+                            ? candidate.state : null;
+                }
+            }
+        }
+        final ComponentName component = change.getActivityComponent();
+        final int displayId = change.getEndDisplayId();
+        if (component != null) {
+            for (int i = states.size() - 1; i >= 0; --i) {
+                final CapturedSurfaceState candidate = states.get(i);
+                if (component.equals(candidate.activityComponent)
+                        && displayId == candidate.displayId) {
+                    states.remove(i);
+                    return now - candidate.capturedAtMs <= INTERRUPT_STATE_TTL_MS
+                            ? candidate.state : null;
+                }
+            }
+        }
+        final int taskId = change.getTaskInfo() != null
+                ? change.getTaskInfo().taskId : INVALID_TASK_ID;
+        if (taskId != INVALID_TASK_ID) {
+            for (int i = states.size() - 1; i >= 0; --i) {
+                final CapturedSurfaceState candidate = states.get(i);
+                if (taskId == candidate.taskId && displayId == candidate.displayId) {
+                    states.remove(i);
+                    return now - candidate.capturedAtMs <= INTERRUPT_STATE_TTL_MS
+                            ? candidate.state : null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void pruneStaleInterruptStates() {
+        final long now = SystemClock.uptimeMillis();
+        for (int i = mPendingInterruptStates.size() - 1; i >= 0; --i) {
+            final ArrayList<CapturedSurfaceState> list = mPendingInterruptStates.valueAt(i);
+            if (list == null || list.isEmpty()
+                    || now - list.get(0).capturedAtMs > INTERRUPT_STATE_TTL_MS) {
+                final IBinder staleToken = mPendingInterruptStates.keyAt(i);
+                mPendingInterruptStates.removeAt(i);
+                final Runnable staleFinish = mPendingFinishPredecessors.remove(staleToken);
+                if (staleFinish != null) {
+                    staleFinish.run();
+                }
+            }
         }
     }
 
@@ -1112,6 +1342,11 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
     @Override
     public void onTransitionConsumed(@NonNull IBinder transition, boolean aborted,
                               @Nullable SurfaceControl.Transaction finishTransaction) {
+        mPendingInterruptStates.remove(transition);
+        final Runnable finishPredecessor = mPendingFinishPredecessors.remove(transition);
+        if (finishPredecessor != null) {
+            finishPredecessor.run();
+        }
         mInteractionJankMonitor.cancel(CUJ_DEFAULT_TASK_TO_TASK_ANIMATION);
     }
 }
