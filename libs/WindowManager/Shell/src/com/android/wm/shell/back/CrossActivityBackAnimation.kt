@@ -110,6 +110,8 @@ abstract class CrossActivityBackAnimation(
 
     private var scrimLayer: SurfaceControl? = null
     private var maxScrimAlpha: Float = 0f
+    private var postCommitAnimator: ValueAnimator? = null
+    private var postCommitFlingAnimation: SpringAnimation? = null
 
     private var isLetterboxed = false
     private var enteringHasSameLetterbox = false
@@ -202,7 +204,7 @@ abstract class CrossActivityBackAnimation(
         backAnimRect.offsetTo(0, 0)
 
         if (enteringTarget!!.windowConfiguration.isPopUpWindowMode() ||
-                enteringTarget!!.windowConfiguration.isPopUpWindowMode()) {
+                closingTarget!!.windowConfiguration.isPopUpWindowMode()) {
             return
         }
 
@@ -292,10 +294,12 @@ abstract class CrossActivityBackAnimation(
         if (gestureProgress < 0.1f) {
             startVelocity = startVelocity.coerceAtLeast(DEFAULT_FLING_VELOCITY)
         }
+        cancelPostCommitAnimations()
         val flingAnimation = SpringAnimation(postCommitFlingScale, SPRING_SCALE)
             .setStartVelocity(-startVelocity.coerceIn(0f, MAX_FLING_VELOCITY))
             .setStartValue(SPRING_SCALE)
             .setSpring(postCommitFlingSpring)
+        postCommitFlingAnimation = flingAnimation
         flingAnimation.start()
         // do an animation-frame immediately to prevent idle frame
         flingAnimation.doAnimationFrame(
@@ -304,7 +308,9 @@ abstract class CrossActivityBackAnimation(
 
         val valueAnimator =
             ValueAnimator.ofFloat(1f, 0f).setDuration(getPostCommitAnimationDuration())
+        postCommitAnimator = valueAnimator
         valueAnimator.addUpdateListener { animation: ValueAnimator ->
+            if (postCommitAnimator !== animation) return@addUpdateListener
             val progress = animation.animatedFraction
             onPostCommitProgress(progress)
             if (progress > 1 - BackAnimationConstants.UPDATE_SYSUI_FLAGS_THRESHOLD) {
@@ -314,6 +320,8 @@ abstract class CrossActivityBackAnimation(
         valueAnimator.addListener(
             object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
+                    if (postCommitAnimator !== animation) return
+                    postCommitAnimator = null
                     background.resetStatusBarCustomization()
                     finishAnimation()
                 }
@@ -322,11 +330,22 @@ abstract class CrossActivityBackAnimation(
         valueAnimator.start()
     }
 
+    private fun cancelPostCommitAnimations() {
+        val anim = postCommitAnimator
+        postCommitAnimator = null
+        anim?.cancel()
+        val fling = postCommitFlingAnimation
+        postCommitFlingAnimation = null
+        fling?.cancel()
+    }
+
     protected open fun onPostCommitProgress(linearProgress: Float) {
         scrimLayer?.let { transaction.setAlpha(it, maxScrimAlpha * (1f - linearProgress)) }
     }
 
     protected open fun finishAnimation() {
+        cancelPostCommitAnimations()
+        background.resetStatusBarCustomization()
         enteringTarget?.let {
             if (it.leash != null && it.leash.isValid) {
                 transaction.setCornerRadius(it.leash, 0f)
@@ -344,8 +363,10 @@ abstract class CrossActivityBackAnimation(
         scrimLayer?.release()
         scrimLayer = null
         removeLayer(leftLetterboxLayer)
+        leftLetterboxLayer?.release()
         leftLetterboxLayer = null
         removeLayer(rightLetterboxLayer)
+        rightLetterboxLayer?.release()
         rightLetterboxLayer = null
         applyTransaction()
         transformMatrix.reset()

@@ -1,4 +1,5 @@
 /*
+ * Modified by the ArkUI Project in 2026 for predictive back scrim cleanup.
  * Copyright (C) 2022 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -210,6 +211,25 @@ public class BackAnimationRunner {
     void cancelAnimation() {
         mWaitingAnimation = false;
         mAnimationCancelled = true;
+        if (mRemoteCallback != null) {
+            mRemoteCallback.abandon();
+            mRemoteCallback = null;
+        }
+        if (mApps != null) {
+            try {
+                getRunner().onAnimationCancelled();
+            } catch (RemoteException e) {
+                Log.w(TAG, "Failed call onAnimationCancelled", e);
+            }
+            for (int i = mApps.length - 1; i >= 0; --i) {
+                final SurfaceControl sc = mApps[i].leash;
+                if (sc != null && sc.isValid()) {
+                    sc.release();
+                }
+            }
+            mApps = null;
+            mFinishedCallback = null;
+        }
     }
 
     boolean isAnimationCancelled() {

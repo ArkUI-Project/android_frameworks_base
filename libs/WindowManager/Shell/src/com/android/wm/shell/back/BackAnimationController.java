@@ -172,6 +172,9 @@ public class BackAnimationController implements RemoteCallable<BackAnimationCont
     private final Runnable mAnimationTimeoutRunnable = () -> {
         ProtoLog.w(WM_SHELL_BACK_PREVIEW, "Animation didn't finish in %d ms. Resetting...",
                 mMaxAnimationDuration);
+        mShellBackAnimationRegistry.cancel(mBackNavigationInfo != null
+                ? mBackNavigationInfo.getType()
+                : mPreviousNavigationType);
         finishBackAnimation();
     };
 
