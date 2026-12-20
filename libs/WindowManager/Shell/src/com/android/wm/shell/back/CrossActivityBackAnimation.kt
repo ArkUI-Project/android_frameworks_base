@@ -340,6 +340,13 @@ abstract class CrossActivityBackAnimation(
         closingTarget = null
 
         background.removeBackground(transaction)
+        removeLayer(scrimLayer)
+        scrimLayer?.release()
+        scrimLayer = null
+        removeLayer(leftLetterboxLayer)
+        leftLetterboxLayer = null
+        removeLayer(rightLetterboxLayer)
+        rightLetterboxLayer = null
         applyTransaction()
         transformMatrix.reset()
         initialTouchPos.set(0f, 0f)
@@ -349,8 +356,6 @@ abstract class CrossActivityBackAnimation(
             e.printStackTrace()
         }
         finishCallback = null
-        removeScrimLayer()
-        removeLetterbox()
         isLetterboxed = false
         enteringHasSameLetterbox = false
         lastPostCommitFlingScale = SPRING_SCALE
@@ -432,11 +437,6 @@ abstract class CrossActivityBackAnimation(
             .show(scrimLayer)
     }
 
-    private fun removeScrimLayer() {
-        if (removeLayer(scrimLayer)) applyTransaction()
-        scrimLayer = null
-    }
-
     /**
      * Adds two "fake" letterbox square surfaces to the left and right of the localBounds of the
      * closing target
@@ -498,12 +498,6 @@ abstract class CrossActivityBackAnimation(
             .setRelativeLayer(layer, closingTarget!!.leash, 1)
             .show(layer)
         return layer
-    }
-
-    private fun removeLetterbox() {
-        if (removeLayer(leftLetterboxLayer) || removeLayer(rightLetterboxLayer)) applyTransaction()
-        leftLetterboxLayer = null
-        rightLetterboxLayer = null
     }
 
     private fun removeLayer(layer: SurfaceControl?): Boolean {

@@ -850,6 +850,7 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
             }
 
             finishTransaction.remove(backgroundSurface);
+            backgroundSurface.release();
         }
     }
 
@@ -980,6 +981,12 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
         }
         mPendingFinishPredecessors.put(transition, onStartApplied);
         return true;
+    }
+
+    /** Drops any tentative deferred handoff state if another handler claimed {@code transition}. */
+    void cancelDeferredHandoff(@NonNull IBinder transition) {
+        mPendingInterruptStates.remove(transition);
+        mPendingFinishPredecessors.remove(transition);
     }
 
     private boolean isInterruptiblePageTransition(@NonNull TransitionInfo info) {

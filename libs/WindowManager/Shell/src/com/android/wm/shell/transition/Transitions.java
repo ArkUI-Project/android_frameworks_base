@@ -1056,6 +1056,12 @@ public class Transitions implements RemoteCallable<Transitions>,
         // Otherwise give every other handler a chance
         active.mHandler = dispatchTransition(token, active.mInfo, active.mStartT,
                 active.mFinishT, (wct) -> onFinish(token, wct), active.mHandler);
+        if (active.mFinishPredecessor != null && active.mHandler != mDefaultTransitionHandler) {
+            // DefaultTransitionHandler tentatively deferred the predecessor finish while next
+            // had no pre-assigned handler, but another handler claimed this transition instead.
+            mDefaultTransitionHandler.cancelDeferredHandoff(token);
+            active.mFinishPredecessor.run();
+        }
     }
 
     /**
@@ -1143,6 +1149,15 @@ public class Transitions implements RemoteCallable<Transitions>,
             // Notifies to clean-up the aborted transition.
             transition.mHandler.onTransitionConsumed(
                     transition.mToken, true /* aborted */, transition.mFinishT);
+        }
+        if (transition.mFinishPredecessor != null) {
+            // A deferred handoff prepended the predecessor's finish transaction into mStartT.
+            // Apply it before finishing the predecessor in WM so backdrop/scrim layers are removed.
+            if (transition.mStartT != null) {
+                transition.mStartT.apply();
+            }
+            mDefaultTransitionHandler.cancelDeferredHandoff(transition.mToken);
+            transition.mFinishPredecessor.run();
         }
 
         releaseSurfaces(transition.mInfo);
@@ -1235,7 +1250,10 @@ public class Transitions implements RemoteCallable<Transitions>,
         }
         if (fullFinish != null && !track.mReadyTransitions.isEmpty()) {
             final ActiveTransition next = track.mReadyTransitions.get(0);
-            final Runnable finishInWm = () -> finishTransitionInWm(active, wct);
+            final Runnable finishInWm = () -> {
+                next.mFinishPredecessor = null;
+                finishTransitionInWm(active, wct);
+            };
             final TransitionHandler handoffHandler =
                     next.mHandler != null ? next.mHandler : mDefaultTransitionHandler;
             if (!next.mAborted && next.mStartT != null && handoffHandler != null

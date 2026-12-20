@@ -167,11 +167,27 @@ public class DefaultSurfaceAnimator {
 
         final float origStartTx = startVals[Matrix.MTRANS_X];
         final float origStartTy = startVals[Matrix.MTRANS_Y];
+        final float origStartAlpha = probeStart.getAlpha();
         final float endTx = endVals[Matrix.MTRANS_X];
         final float endTy = endVals[Matrix.MTRANS_Y];
         final float endScaleX = endVals[Matrix.MSCALE_X];
         final float endScaleY = endVals[Matrix.MSCALE_Y];
         final float endAlpha = probeEnd.getAlpha();
+
+        // Prevent a black flash when interrupting a page transition before its fade-in completes:
+        // a surface expected to stay opaque must not start nearly transparent while the incoming
+        // surface is also still at alpha 0.
+        float effectiveStartAlpha = startState.alpha;
+        if (endAlpha >= 0.99f && origStartAlpha >= 0.99f && effectiveStartAlpha < 0.85f) {
+            effectiveStartAlpha = 1.0f;
+        } else if (endAlpha >= 0.99f && effectiveStartAlpha < 0.15f) {
+            effectiveStartAlpha = 0.15f;
+        }
+        final SurfaceAnimState effectiveStartState = effectiveStartAlpha == startState.alpha
+                ? startState
+                : new SurfaceAnimState(startState.tx, startState.ty, startState.scaleX,
+                        startState.scaleY, effectiveStartAlpha, startState.velX,
+                        startState.velY, startState.timestampMs);
 
         final float nominalDist = (float) Math.hypot(endTx - origStartTx, endTy - origStartTy);
         final float remainingDist = (float) Math.hypot(endTx - startState.tx, endTy - startState.ty);
@@ -184,7 +200,7 @@ public class DefaultSurfaceAnimator {
 
         final ContinuityAnimationAdapter adapter = new ContinuityAnimationAdapter(
                 anim, origDuration, adaptiveDuration, leash, position, clipRect, cornerRadius,
-                roundedBounds, startState, endTx, endTy, endScaleX, endScaleY, endAlpha);
+                roundedBounds, effectiveStartState, endTx, endTy, endScaleX, endScaleY, endAlpha);
         if (startT != null) {
             adapter.applyInitialState(startT);
         }
