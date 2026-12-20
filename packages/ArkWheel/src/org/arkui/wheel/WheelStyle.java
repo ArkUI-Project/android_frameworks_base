@@ -14,7 +14,6 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.drawable.AdaptiveIconDrawable;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
@@ -169,6 +168,9 @@ final class WheelStyle {
         private final boolean inset;
         private final int restBg, activeBg, restGlyph, activeGlyph;
         private final float popOutPx;
+        private float baseX, baseY;
+        private boolean hasArcPosition;
+        private float arcScale = 1f;
         private float radialX, radialY;
         private boolean highlighted;
         private float highlightProgress;
@@ -190,8 +192,9 @@ final class WheelStyle {
                 fg = fg.mutate();
                 fg.setTint(restGlyph);
                 monochromeForeground = fg;
-                // Keep background transparent so our morphed squircle container owns the unified fill.
-                artwork = new AdaptiveIconDrawable(new ColorDrawable(Color.TRANSPARENT), fg);
+                // Draw monochrome foreground directly over our morphed tonal squircle instead of
+                // wrapping in AdaptiveIconDrawable (which fills its backing bitmap with black).
+                artwork = fg;
             } else {
                 monochromeForeground = null;
                 artwork = source.getConstantState() == null ? source
@@ -213,6 +216,18 @@ final class WheelStyle {
             });
         }
 
+        void setArcPosition(float x, float y) {
+            baseX = x;
+            baseY = y;
+            hasArcPosition = true;
+            applyTransform();
+        }
+
+        void setArcScale(float scale) {
+            arcScale = scale;
+            applyTransform();
+        }
+
         void setRadialVector(float ux, float uy) {
             radialX = ux;
             radialY = uy;
@@ -226,11 +241,13 @@ final class WheelStyle {
         }
 
         private void applyTransform() {
-            float scale = 1f + 0.16f * highlightProgress;
+            float scale = arcScale * (1f + 0.16f * highlightProgress);
             setScaleX(scale);
             setScaleY(scale);
-            setTranslationX(radialX * popOutPx * highlightProgress);
-            setTranslationY(radialY * popOutPx * highlightProgress);
+            if (hasArcPosition) {
+                setX(baseX + radialX * popOutPx * highlightProgress);
+                setY(baseY + radialY * popOutPx * highlightProgress);
+            }
         }
 
         private void applyGlyphTint(float clamped) {
@@ -281,8 +298,14 @@ final class WheelStyle {
             clip.addRoundRect(0, 0, w, h, corner, corner, Path.Direction.CW);
             c.save();
             c.clipPath(clip);
-            int border = inset ? Math.round(half * 0.44f) : 0;
-            artwork.setBounds(border, border, Math.round(w) - border, Math.round(h) - border);
+            if (monochromeForeground != null) {
+                int extraW = Math.round(w * AdaptiveIconDrawable.getExtraInsetFraction());
+                int extraH = Math.round(h * AdaptiveIconDrawable.getExtraInsetFraction());
+                artwork.setBounds(-extraW, -extraH, Math.round(w) + extraW, Math.round(h) + extraH);
+            } else {
+                int border = inset ? Math.round(half * 0.44f) : 0;
+                artwork.setBounds(border, border, Math.round(w) - border, Math.round(h) - border);
+            }
             artwork.draw(c);
             c.restore();
 

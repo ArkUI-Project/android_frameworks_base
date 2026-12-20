@@ -152,7 +152,7 @@ final class WheelPanel extends FrameLayout {
                 dp(getContext(), prefs.get(ICON_SIZE, 44, 32, 64)), icons.size(), prefs.get(ARC, 74, 50, 80));
         for (int i = 0; i < icons.size(); i++) {
             Icon icon = icons.get(i); icon.setLayoutParams(new LayoutParams(Math.round(geometry.iconSize), Math.round(geometry.iconSize)));
-            icon.setX(geometry.x[i] - geometry.iconSize / 2); icon.setY(geometry.y[i] - geometry.iconSize / 2);
+            icon.setArcPosition(geometry.x[i] - geometry.iconSize / 2f, geometry.y[i] - geometry.iconSize / 2f);
             float dx = geometry.x[i] - geometry.originX;
             float dy = geometry.y[i] - geometry.originY;
             float dist = (float) Math.hypot(dx, dy);
@@ -184,11 +184,11 @@ final class WheelPanel extends FrameLayout {
                 float targetX = geometry.originX + (left ? 1 : -1) * (float) Math.cos(angle) * radius;
                 float targetY = geometry.originY - (float) Math.sin(angle) * radius;
                 Icon icon = icons.get(i);
-                icon.setX(targetX + (geometry.x[i] - targetX) * clamped - geometry.iconSize / 2);
-                icon.setY(targetY + (geometry.y[i] - targetY) * clamped - geometry.iconSize / 2);
+                icon.setArcPosition(
+                        targetX + (geometry.x[i] - targetX) * clamped - geometry.iconSize / 2f,
+                        targetY + (geometry.y[i] - targetY) * clamped - geometry.iconSize / 2f);
                 icon.setAlpha(clamped);
-                float scale = .62f + .38f * progress;
-                icon.setScaleX(scale); icon.setScaleY(scale);
+                icon.setArcScale(.62f + .38f * progress);
                 icon.setRotation((left ? -36f : 36f) * (1f - progress));
             }
         });
