@@ -17,8 +17,6 @@ import android.os.Handler;
 import android.util.Slog;
 import android.view.Choreographer;
 import android.view.SurfaceControl;
-import android.view.animation.AccelerateDecelerateInterpolator;
-import android.view.animation.OvershootInterpolator;
 import android.view.animation.PathInterpolator;
 
 import com.android.internal.dynamicanimation.animation.DynamicAnimation;
@@ -35,14 +33,18 @@ class PopUpAnimationController {
 
     private static final String TAG = "PopUpAnimationController";
 
-    private static final long ANIMATION_SCALE_DURATION = 336L;
-    private static final long ANIMATION_RESIZE = 200L;
-    static final long ANIMATION_CROSS_OVER_EXIT_DURATION = 150L;
+    private static final long ANIMATION_SCALE_DURATION = 300L;
+    private static final long ANIMATION_RESIZE = 300L;
+    static final long ANIMATION_CROSS_OVER_EXIT_DURATION = 220L;
 
-    private static final float DAMPING_RATIO = 0.75f;
-    private static final float STPRING_STIFFNESS = 200.0f;
+    private static final float DAMPING_RATIO = 0.86f;
+    private static final float STPRING_STIFFNESS = 340.0f;
     private static final PathInterpolator HYPER_OS_INTERPOLATOR =
             new PathInterpolator(.16f, 1f, .30f, 1f);
+    private static final PathInterpolator FLYME_FLUID_INTERPOLATOR =
+            new PathInterpolator(0.16f, 1.0f, 0.30f, 1.0f);
+    private static final PathInterpolator FLYME_EXIT_INTERPOLATOR =
+            new PathInterpolator(0.22f, 0.85f, 0.36f, 1.0f);
 
     private final WindowManagerService mService;
     private final Handler mSurfaceAnimationHandler;
@@ -300,7 +302,15 @@ class PopUpAnimationController {
             HyperOsWindowDecor.getInstance().applyTransaction(
                     mTask, frame, position.bounds, position.scale, position.decorExpansion);
         } else {
-            mFrameTransaction.apply();
+            try (SurfaceControl.Transaction frame = mService.mTransactionFactory.get()) {
+                synchronized (mLock) {
+                    synchronized (mCancelLock) {
+                        frame.merge(mFrameTransaction);
+                    }
+                }
+                frame.setFrameTimelineVsync(getSurfaceChoreographer().getVsyncId());
+                frame.apply();
+            }
         }
     }
 
@@ -377,7 +387,7 @@ class PopUpAnimationController {
         });
         mCrossOverAnimator.setDuration(hyperOs ? 220L : ANIMATION_CROSS_OVER_EXIT_DURATION);
         mCrossOverAnimator.setInterpolator(hyperOs ? HYPER_OS_INTERPOLATOR
-                : new PathInterpolator(0.17f, 0.0f, 0.83f, 1.0f));
+                : FLYME_FLUID_INTERPOLATOR);
         mCrossOverAnimator.start();
     }
 
@@ -483,9 +493,9 @@ class PopUpAnimationController {
             }
         });
         mWindowExitAnimator.setDuration(hyperOs ? 220L
-                : mIsFromLeaveButton ? ANIMATION_CROSS_OVER_EXIT_DURATION : 200L);
+                : mIsFromLeaveButton ? ANIMATION_CROSS_OVER_EXIT_DURATION : 210L);
         mWindowExitAnimator.setInterpolator(hyperOs ? HYPER_OS_INTERPOLATOR
-                : new PathInterpolator(0.2f, 0.0f, 0.0f, 1.0f));
+                : FLYME_EXIT_INTERPOLATOR);
         mWindowExitAnimator.start();
     }
 
@@ -601,7 +611,7 @@ class PopUpAnimationController {
                 ? (Float.isNaN(endExpansion) ? 320L : endExpansion == 1f ? 420L : 360L)
                 : ANIMATION_RESIZE);
         mToggleResizeAnimator.setInterpolator(hyperOs ? HYPER_OS_INTERPOLATOR
-                : new PathInterpolator(0.2f, 0f, 0f, 1f));
+                : FLYME_FLUID_INTERPOLATOR);
         mToggleResizeAnimator.start();
     }
 
@@ -643,9 +653,9 @@ class PopUpAnimationController {
                 notifyHyperOsAnimationFinished();
             }
         });
-        windowScaleAnimator.setDuration(hyperOs ? 320L : 260L);
+        windowScaleAnimator.setDuration(hyperOs ? 320L : ANIMATION_SCALE_DURATION);
         windowScaleAnimator.setInterpolator(hyperOs ? HYPER_OS_INTERPOLATOR
-                : new PathInterpolator(0.2f, 0.0f, 0.0f, 1.0f));
+                : FLYME_FLUID_INTERPOLATOR);
         windowScaleAnimator.start();
     }
 
@@ -836,13 +846,11 @@ class PopUpAnimationController {
         mDockAnimator.addUpdateListener(animation -> {
             synchronized (mLock) {
                 final float progress = (float) animation.getAnimatedValue();
-                final float easeProgress = hyperOs ? progress
-                        : 1.0f - (1.0f - progress) * (1.0f - progress);
-                final int x = (int) (startX + (endX - startX) * easeProgress);
-                final int y = (int) (startY + (endY - startY) * easeProgress);
-                final int cropW = (int) (startCropW + (endCropW - startCropW) * easeProgress);
-                final int cropH = (int) (startCropH + (endCropH - startCropH) * easeProgress);
-                final float alpha = startAlpha + (endAlpha - startAlpha) * easeProgress;
+                final int x = (int) (startX + (endX - startX) * progress);
+                final int y = (int) (startY + (endY - startY) * progress);
+                final int cropW = (int) (startCropW + (endCropW - startCropW) * progress);
+                final int cropH = (int) (startCropH + (endCropH - startCropH) * progress);
+                final float alpha = startAlpha + (endAlpha - startAlpha) * progress;
                 synchronized (mCancelLock) {
                     if (!mIsCancelling && task != null && mFrameTransaction != null) {
                         final SurfaceControl leash = task.mSurfaceControl;
@@ -888,9 +896,9 @@ class PopUpAnimationController {
                         mService.mH.post(info::updateDockedForegroundState));
             }
         });
-        mDockAnimator.setDuration(hyperOs ? 220L : 250L);
+        mDockAnimator.setDuration(hyperOs ? 220L : 280L);
         mDockAnimator.setInterpolator(hyperOs ? HYPER_OS_INTERPOLATOR
-                : new AccelerateDecelerateInterpolator());
+                : FLYME_FLUID_INTERPOLATOR);
         mDockAnimator.start();
     }
 
@@ -904,13 +912,11 @@ class PopUpAnimationController {
         mDockAnimator.addUpdateListener(animation -> {
             synchronized (mLock) {
                 final float progress = (float) animation.getAnimatedValue();
-                final float easeProgress = hyperOs ? progress
-                        : progress * progress * (3.0f - 2.0f * progress);
-                final int x = (int) (startX + (endX - startX) * easeProgress);
-                final int y = (int) (startY + (endY - startY) * easeProgress);
-                final int cropW = (int) (startCropW + (endCropW - startCropW) * easeProgress);
-                final int cropH = (int) (startCropH + (endCropH - startCropH) * easeProgress);
-                final float alpha = startAlpha + (endAlpha - startAlpha) * easeProgress;
+                final int x = (int) (startX + (endX - startX) * progress);
+                final int y = (int) (startY + (endY - startY) * progress);
+                final int cropW = (int) (startCropW + (endCropW - startCropW) * progress);
+                final int cropH = (int) (startCropH + (endCropH - startCropH) * progress);
+                final float alpha = startAlpha + (endAlpha - startAlpha) * progress;
                 synchronized (mCancelLock) {
                     if (!mIsCancelling && task != null && mFrameTransaction != null) {
                         final SurfaceControl leash = task.mSurfaceControl;
@@ -919,7 +925,7 @@ class PopUpAnimationController {
                                     .setWindowCrop(leash, cropW, cropH)
                                     .setScale(leash, scale, scale)
                                     .setAlpha(leash, alpha)
-                                    .setCornerRadius(leash, cornerRadius * easeProgress)
+                                    .setCornerRadius(leash, cornerRadius * Math.max(0f, Math.min(1f, progress)))
                                     .show(leash);
                             updateHyperOsPosition(x, y, scale);
                         }
@@ -952,9 +958,9 @@ class PopUpAnimationController {
                 notifyHyperOsAnimationFinished();
             }
         });
-        mDockAnimator.setDuration(hyperOs ? 360L : 300L);
+        mDockAnimator.setDuration(hyperOs ? 360L : 320L);
         mDockAnimator.setInterpolator(hyperOs ? HYPER_OS_INTERPOLATOR
-                : new OvershootInterpolator(0.8f));
+                : FLYME_FLUID_INTERPOLATOR);
         mDockAnimator.start();
     }
 

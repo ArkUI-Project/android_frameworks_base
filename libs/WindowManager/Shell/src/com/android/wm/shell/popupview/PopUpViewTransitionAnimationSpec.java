@@ -36,31 +36,35 @@ class PopUpViewTransitionAnimationSpec {
 
     private static final String TAG = "PopUpViewTransitionAnimationSpec";
 
-    static final long ANIMATION_DURATION_MODE_CHANGING = 420L;
-    static final long ANIMATION_DURATION_TO_BACK = 150L;
+    static final long ANIMATION_DURATION_MODE_CHANGING = 380L;
+    static final long ANIMATION_DURATION_TO_BACK = 210L;
 
-    static final long CHANGE_ANIMATION_DURATION = 520L;
-    static final long CHANGE_ANIMATION_FADE_DURATION = 80L;
-    static final long CHANGE_ANIMATION_FADE_OFFSET = 30L;
+    static final long CHANGE_ANIMATION_DURATION = 380L;
+    static final long CHANGE_ANIMATION_FADE_DURATION = 110L;
+    static final long CHANGE_ANIMATION_FADE_OFFSET = 0L;
 
-    static final long LAUNCH_FROM_RECENTS_ANIMATION_DURATION = 500L;
+    static final long LAUNCH_FROM_RECENTS_ANIMATION_DURATION = 380L;
 
     private static final long HYPER_OS_EXPAND_DURATION = 420L;
     private static final long HYPER_OS_MINIMIZE_DURATION = 360L;
     private static final long HYPER_OS_CLOSE_DURATION = 220L;
     private static final Interpolator HYPER_OS_INTERPOLATOR =
             new PathInterpolator(.16f, 1f, .30f, 1f);
+    private static final Interpolator FLYME_FLUID_INTERPOLATOR =
+            new PathInterpolator(0.16f, 1.0f, 0.30f, 1.0f);
+    private static final Interpolator FLYME_EXIT_INTERPOLATOR =
+            new PathInterpolator(0.22f, 0.85f, 0.36f, 1.0f);
 
     private final Context mContext;
 
     private final LinearInterpolator mLinearInterpolator = new LinearInterpolator();
 
-    static final Interpolator INTERPOLATOR_TO_BACK = new PathInterpolator(0.17f, 0.0f, 0.83f, 1.0f);
-    static final Interpolator INTERPOLATOR_MODE_CHANGING = new PathInterpolator(0.25f, 0.1f, 0.25f, 1.0f);
-    static final Interpolator INTERPOLATOR_MODE_CHANGING_FAST = new PathInterpolator(0.42f, 0.0f, 0.58f, 1.0f);
+    static final Interpolator INTERPOLATOR_TO_BACK = FLYME_EXIT_INTERPOLATOR;
+    static final Interpolator INTERPOLATOR_MODE_CHANGING = FLYME_FLUID_INTERPOLATOR;
+    static final Interpolator INTERPOLATOR_MODE_CHANGING_FAST = FLYME_FLUID_INTERPOLATOR;
     static final Interpolator INTERPOLATOR_SCALE_BOUNCE = new PathInterpolator(0.2f, 1.6f, 0.35f, 1.05f);
-    static final Interpolator INTERPOLATOR_SCALE_SMOOTH = new PathInterpolator(0.25f, 0.1f, 0.25f, 1.0f);
-    static final Interpolator INTERPOLATOR_PIN_TO_PIN = new PathInterpolator(0.2f, 1.3f, 0.35f, 1.0f);
+    static final Interpolator INTERPOLATOR_SCALE_SMOOTH = FLYME_EXIT_INTERPOLATOR;
+    static final Interpolator INTERPOLATOR_PIN_TO_PIN = FLYME_FLUID_INTERPOLATOR;
 
     private final Interpolator mFastOutExtraSlowInInterpolator;
 
@@ -80,29 +84,30 @@ class PopUpViewTransitionAnimationSpec {
         final boolean hyperOs = SmallWindowSettings.isHyperOsMode(mContext);
         final long duration = (long) ((hyperOs ? HYPER_OS_CLOSE_DURATION
                 : ANIMATION_DURATION_TO_BACK) * mTransitionAnimationScaleSetting);
+        final Interpolator closeInterpolator = hyperOs ? HYPER_OS_INTERPOLATOR
+                : FLYME_EXIT_INTERPOLATOR;
         final AnimationSet animationSet = new AnimationSet(false);
+        animationSet.setInterpolator(closeInterpolator);
         final AlphaAnimation alphaAnimation = new AlphaAnimation(1.0f, 0.0f);
+        alphaAnimation.setInterpolator(closeInterpolator);
         alphaAnimation.setDuration(duration);
         animationSet.addAnimation(alphaAnimation);
 
         final float startScale = change.mPopUpView.mStartScale;
-        final float endScale = startScale * (hyperOs ? .78f : .95f);
+        final float endScale = startScale * (hyperOs ? .78f : .86f);
         final ScaleAnimation scaleAnimation = new ScaleAnimation(startScale, endScale, startScale, endScale);
-        scaleAnimation.setInterpolator(hyperOs ? HYPER_OS_INTERPOLATOR
-                : INTERPOLATOR_SCALE_SMOOTH);
+        scaleAnimation.setInterpolator(closeInterpolator);
         scaleAnimation.setDuration(duration);
         animationSet.addAnimation(scaleAnimation);
 
-        final float offsetX = hyperOs
-                ? change.mPopUpView.mWindowCrop.width() * (startScale - endScale) / 2f : 0f;
-        final float offsetY = hyperOs
-                ? change.mPopUpView.mWindowCrop.height() * (startScale - endScale) / 2f
-                        - 20f * mContext.getResources().getDisplayMetrics().density : 0f;
+        final float density = mContext.getResources().getDisplayMetrics().density;
+        final float offsetX = change.mPopUpView.mWindowCrop.width() * (startScale - endScale) / 2f;
+        final float offsetY = change.mPopUpView.mWindowCrop.height() * (startScale - endScale) / 2f
+                - (hyperOs ? 20f : 12f) * density;
         final TranslateAnimation translateAnimation = new TranslateAnimation(
                 change.mPopUpView.mStartPos.x, change.mPopUpView.mStartPos.x + offsetX,
                 change.mPopUpView.mStartPos.y, change.mPopUpView.mStartPos.y + offsetY);
-        translateAnimation.setInterpolator(hyperOs ? HYPER_OS_INTERPOLATOR
-                : INTERPOLATOR_TO_BACK);
+        translateAnimation.setInterpolator(closeInterpolator);
         translateAnimation.setDuration(duration);
         animationSet.addAnimation(translateAnimation);
 
@@ -140,7 +145,7 @@ class PopUpViewTransitionAnimationSpec {
         final long duration = (long) ((hyperOs ? HYPER_OS_EXPAND_DURATION
                 : LAUNCH_FROM_RECENTS_ANIMATION_DURATION) * mTransitionAnimationScaleSetting);
         final AnimationSet animationSet = new AnimationSet(false);
-        if (hyperOs) animationSet.setInterpolator(interpolator);
+        animationSet.setInterpolator(interpolator);
         final AlphaAnimation alphaAnimation = new AlphaAnimation(1.0f, 1.0f);
         alphaAnimation.setDuration(duration);
         animationSet.addAnimation(alphaAnimation);
@@ -174,7 +179,7 @@ class PopUpViewTransitionAnimationSpec {
                 : ANIMATION_DURATION_MODE_CHANGING;
         final long duration = (long) (modeDuration * mTransitionAnimationScaleSetting);
         final AnimationSet animationSet = new AnimationSet(false);
-        if (hyperOs) animationSet.setInterpolator(interpolator);
+        animationSet.setInterpolator(interpolator);
 
         final float startScale = change.mPopUpView.mStartScale;
         final float endScale = change.mPopUpView.mEndScale;

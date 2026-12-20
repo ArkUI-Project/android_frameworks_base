@@ -90,9 +90,12 @@ class PopUpViewTransitionAnimationAdapter {
                     ", mMatrix=" + mTransformation.getMatrix() +
                     ", getAlpha()=" + mTransformation.getAlpha());
         }
-        if (mAnimation.getDuration() > 0) {
-            final float interpolation = mAnimation.getInterpolator().getInterpolation(
-                    Math.max(0f, Math.min(1f, (float) currentPlayTime / getDurationHint())));
+        final long durationHint = getDurationHint();
+        if (durationHint > 0L) {
+            final float fraction = Math.max(0f, Math.min(1f, (float) currentPlayTime / durationHint));
+            final android.view.animation.Interpolator interpolator = mAnimation.getInterpolator();
+            final float interpolation = interpolator != null
+                    ? interpolator.getInterpolation(fraction) : fraction;
             t.setCornerRadius(mLeash, mChange.mPopUpView.mStartCornerRadius +
                     (mChange.mPopUpView.mEndCornerRadius - mChange.mPopUpView.mStartCornerRadius) * interpolation);
             t.setWindowCrop(mLeash, mChange.mPopUpView.mWindowCrop);
