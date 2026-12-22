@@ -27,11 +27,14 @@ import android.annotation.PluralsRes;
 import android.annotation.RawRes;
 import android.annotation.StyleRes;
 import android.annotation.StyleableRes;
+import android.app.ActivityThread;
+import android.app.Application;
 import android.app.LocaleConfig;
 import android.app.ResourcesManager;
 import android.compat.annotation.UnsupportedAppUsage;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ActivityInfo.Config;
+import android.content.pm.ApplicationInfo;
 import android.content.res.AssetManager.AssetInputStream;
 import android.content.res.Configuration.NativeConfig;
 import android.content.res.Resources.NotFoundException;
@@ -68,6 +71,7 @@ import org.xmlpull.v1.XmlPullParserException;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintWriter;
@@ -1491,6 +1495,13 @@ public class ResourcesImpl {
                     }
                 }
             } catch (Exception e) {
+                if (e instanceof FileNotFoundException && id == 0x3f090042
+                        && "layout".equals(type) && !file.endsWith(".xml")) {
+                    final XmlResourceParser parser = recoverAlipayChatLayout(id, usesFeatureFlags);
+                    if (parser != null) {
+                        return parser;
+                    }
+                }
                 final NotFoundException rnf = new NotFoundException("File " + file
                         + " from xml type " + type + " resource ID #0x" + Integer.toHexString(id));
                 rnf.initCause(e);
@@ -1500,6 +1511,37 @@ public class ResourcesImpl {
 
         throw new NotFoundException("File " + file + " from xml type " + type + " resource ID #0x"
                 + Integer.toHexString(id));
+    }
+
+    @Nullable
+    private XmlResourceParser recoverAlipayChatLayout(int id, boolean usesFeatureFlags) {
+        final Application app = ActivityThread.currentApplication();
+        if (app == null || !"com.eg.android.AlipayGphone".equals(app.getPackageName())) {
+            return null;
+        }
+        final ApplicationInfo info = app.getApplicationInfo();
+        if (info.longVersionCode != 212610 || info.nativeLibraryDir == null) {
+            return null;
+        }
+
+        // Alipay 12.12.66.8000 sometimes returns a string from the wrong resource pool.
+        // Use the quick menu layout from its already loaded chat resource bundle, retaining
+        // the bundle's dynamic resource references and the original layout resource ID.
+        final String archive = info.nativeLibraryDir + "/libmerged-slink-bundles-res.so";
+        try {
+            final int cookie = mAssets.findCookieForPath(archive);
+            if (cookie == 0) {
+                Log.w(TAG, "Alipay quick menu resource bundle is absent from this AssetManager");
+                return null;
+            }
+            try (XmlBlock block = mAssets.openXmlBlockAsset(
+                    cookie, "res-63/ak.xml", usesFeatureFlags)) {
+                return block.newParser(id);
+            }
+        } catch (IOException | IllegalStateException e) {
+            Log.w(TAG, "Could not recover the Alipay quick menu layout", e);
+            return null;
+        }
     }
 
     /**
