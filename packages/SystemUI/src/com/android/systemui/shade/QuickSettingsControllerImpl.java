@@ -149,6 +149,14 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
     private final ContentObserver mDualShadeObserver;
     private boolean mDualShadeEnabled;
     private boolean mDualShadeShowingQs;
+    private boolean mPageSwipePossible;
+    private boolean mPageSwipeActive;
+    private float mPageSwipeDownX;
+    private float mPageSwipeDownY;
+    private float mPageTranslationX;
+    @Nullable private ValueAnimator mPageSettleAnimator;
+    private static final float PAGE_SWIPE_THRESHOLD = 0.19f;
+    private static final float PAGE_ENTRY_OFFSET = 0.16f;
 
     private final QsFrameTranslateController mQsFrameTranslateController;
     private final PulseExpansionHandler mPulseExpansionHandler;
@@ -571,6 +579,102 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
         if (mQs != null) {
             updateExpansion();
         }
+    }
+
+    boolean handleDualShadePageSwipe(MotionEvent event, boolean fullyExpanded) {
+        if (!isDualShadeEnabled() || mBarState != SHADE || !fullyExpanded || mQs == null) {
+            mPageSwipePossible = mPageSwipeActive = false;
+            return false;
+        }
+        final int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            mPageSwipeActive = false;
+            mPageSwipePossible = event.getY() < getHeaderHeight()
+                    && mPageSettleAnimator == null
+                    && (mDualShadeShowingQs || isExpansionEnabled());
+            mPageSwipeDownX = event.getRawX();
+            mPageSwipeDownY = event.getRawY();
+            return false;
+        }
+        if (!mPageSwipePossible) return false;
+        final float direction = isControlCenterSide(mPanelView.getWidth() - 1)
+                == mDualShadeShowingQs ? 1f : -1f;
+        final float dx = event.getRawX() - mPageSwipeDownX;
+        if (action == MotionEvent.ACTION_MOVE) {
+            if (!mPageSwipeActive) {
+                final float dy = Math.abs(event.getRawY() - mPageSwipeDownY);
+                if ((dy > mTouchSlop && dy >= Math.abs(dx))
+                        || (Math.abs(dx) > mTouchSlop && dx * direction < 0f)) {
+                    mPageSwipePossible = false;
+                    return false;
+                }
+                mPageSwipeActive = dx * direction > mTouchSlop && Math.abs(dx) > dy * 1.5f;
+            }
+            if (mPageSwipeActive) {
+                final float distance = MathUtils.constrain(dx * direction, 0f,
+                        mPanelView.getWidth() * .45f);
+                applyPageTranslation(direction * distance);
+            }
+            return mPageSwipeActive;
+        }
+
+        final boolean wasActive = mPageSwipeActive;
+        mPageSwipePossible = mPageSwipeActive = false;
+        if (wasActive) {
+            final boolean switchPage = action == MotionEvent.ACTION_UP
+                    && dx * direction >= mPanelView.getWidth() * PAGE_SWIPE_THRESHOLD;
+            settleDualShadePage(direction, switchPage);
+        }
+        return wasActive;
+    }
+
+    private void settleDualShadePage(float direction, boolean switchPage) {
+        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        final float start = mPageTranslationX;
+        final float width = mPanelView.getWidth();
+        final boolean incomingQs = !mDualShadeShowingQs;
+        mPageSettleAnimator = animator;
+        animator.setDuration(switchPage ? 300 : 180);
+        animator.setInterpolator(Interpolators.FAST_OUT_SLOW_IN);
+        animator.addUpdateListener(animation -> {
+            final float progress = (float) animation.getAnimatedValue();
+            if (switchPage && progress >= .5f) {
+                setDualShadeShowingQs(incomingQs);
+                applyPageTranslation(MathUtils.lerp(-direction * width, 0f, 2f * progress - 1f));
+            } else {
+                applyPageTranslation(MathUtils.lerp(start, switchPage ? direction * width : 0f,
+                        switchPage ? 2f * progress : progress));
+            }
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                mPageSettleAnimator = null;
+                applyPageTranslation(0f);
+            }
+        });
+        animator.start();
+    }
+
+    private void applyPageTranslation(float translation) {
+        mPageTranslationX = translation;
+        mShadeHeaderController.setSeparatedShadeTranslationX(translation);
+        mQsFrame.setTranslationX(translation);
+        mNotificationStackScrollLayoutController.getView().setTranslationX(translation);
+    }
+
+    private void updateDualShadeEntryMotion(boolean dualShade) {
+        if ((!dualShade || mShadeExpandedFraction < .95f) && mPageSettleAnimator != null) {
+            mPageSettleAnimator.cancel();
+        }
+        if (mPageSwipeActive || mPageSettleAnimator != null) return;
+        final float direction = isControlCenterSide(mPanelView.getWidth() - 1)
+                == mDualShadeShowingQs ? 1f : -1f;
+        final float offset = dualShade && ValueAnimator.areAnimatorsEnabled()
+                ? direction * mPanelView.getWidth() * PAGE_ENTRY_OFFSET
+                        * (1f - MathUtils.saturate(mShadeExpandedFraction))
+                : 0f;
+        if (offset != mPageTranslationX) applyPageTranslation(offset);
     }
 
     private void initNotificationStackScrollLayoutController() {
@@ -1199,6 +1303,7 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
     void updateExpansion() {
         if (mQs == null) return;
         boolean dualShade = isDualShadeEnabled() && mBarState == SHADE;
+        updateDualShadeEntryMotion(dualShade);
         mShadeRepository.setLegacySeparatedShadeEnabled(dualShade);
         boolean dualControlCenter = dualShade && mDualShadeShowingQs;
         if (mQs instanceof QSFragmentCompose fragment) {

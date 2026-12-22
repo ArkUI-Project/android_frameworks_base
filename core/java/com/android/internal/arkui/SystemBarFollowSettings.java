@@ -28,8 +28,8 @@ public final class SystemBarFollowSettings {
     }
 
     public static boolean statusEnabled(Context context, int user) {
-        return Settings.System.getIntForUser(context.getContentResolver(),
-                Settings.System.ARKUI_STATUS_BAR_FOLLOW, 1, user) != 0;
+        // Keep the real status bar stationary during app transitions, including after upgrades.
+        return false;
     }
 
     public static int fadeDuration(Context context, int user) {

@@ -324,16 +324,19 @@ final class WheelPanel extends FrameLayout {
             public void onTextChanged(CharSequence s, int start, int before, int count) { populate(); }
             public void afterTextChanged(Editable s) { }
         });
-        grid = new RecyclerView(c); grid.setClipToPadding(false); grid.setPadding(0, dp(c, 8), 0, dp(c, 8));
+        grid = new RecyclerView(c); grid.setClipToPadding(true); grid.setPadding(0, dp(c, 8), 0, dp(c, 8));
         GridLayoutManager layout = new GridLayoutManager(c, 4); grid.setLayoutManager(layout);
         adapter = new LibraryAdapter(); grid.setAdapter(adapter);
         layout.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
             @Override public int getSpanSize(int position) { return adapter.rows.get(position) instanceof String ? 4 : 1; }
         });
         LinearLayout libraryBody = new LinearLayout(c);
+        libraryBody.setClipChildren(true);
+        libraryBody.setClipToPadding(true);
         libraryBody.addView(grid, new LinearLayout.LayoutParams(0, -1, 1));
         indexRail = new IndexRail(c); libraryBody.addView(indexRail, new LinearLayout.LayoutParams(dp(c, 24), -1));
         card.addView(libraryBody, new LinearLayout.LayoutParams(-1, 0, 1));
+        search.setElevation(dp(c, 1));
         search.setOnFocusChangeListener((v, focused) -> {
             if (focused) search.post(() -> c.getSystemService(InputMethodManager.class).showSoftInput(search, InputMethodManager.SHOW_IMPLICIT));
         });
@@ -468,7 +471,7 @@ final class WheelPanel extends FrameLayout {
         }
     }
     private void bindTile(LinearLayout row, WheelCatalog.Item item) {
-            Icon icon = new Icon(getContext(), item, prefs.on(MONOCHROME, true));
+            Icon icon = new Icon(getContext(), item, false);
             icon.setClickable(false); icon.setFocusable(false); icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             row.addView(icon, new LinearLayout.LayoutParams(dp(getContext(), 40), dp(getContext(), 40)));
             TextView title = text(getContext(), item.label, 11); title.setMaxLines(2); title.setGravity(Gravity.CENTER);

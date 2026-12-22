@@ -12918,6 +12918,10 @@ public final class Settings {
         public static final String NAVIGATION_MODE =
                 "navigation_mode";
 
+        /** Whether back gestures show a predictive transition. @hide */
+        public static final String ARKUI_PREDICTIVE_BACK_ANIMATION =
+                "arkui_predictive_back_animation";
+
         /**
          * The value is from another(source) device's {@link #NAVIGATION_MODE} during restore.
          * It's supposed to be written only by

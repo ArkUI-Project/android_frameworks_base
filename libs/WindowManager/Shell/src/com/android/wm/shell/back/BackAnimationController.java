@@ -55,6 +55,7 @@ import android.os.IBinder;
 import android.os.RemoteCallback;
 import android.os.RemoteException;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.IRemoteAnimationRunner;
 import android.view.InputDevice;
@@ -131,6 +132,7 @@ public class BackAnimationController implements RemoteCallable<BackAnimationCont
     private boolean mPointersPilfered = false;
     private boolean mBackAnimationTriggered = false;
     private final boolean mRequirePointerPilfer;
+    private boolean mPredictiveBackAnimationEnabled = true;
 
     /** Registry for the back animations */
     private final ShellBackAnimationRegistry mShellBackAnimationRegistry;
@@ -515,7 +517,8 @@ public class BackAnimationController implements RemoteCallable<BackAnimationCont
     }
 
     private boolean isAppProgressGenerationAllowed() {
-        return mBackNavigationInfo.isAppProgressGenerationAllowed()
+        return mPredictiveBackAnimationEnabled
+                && mBackNavigationInfo.isAppProgressGenerationAllowed()
                 && mBackNavigationInfo.getTouchableRegion().equals(mTouchableArea);
     }
 
@@ -630,6 +633,9 @@ public class BackAnimationController implements RemoteCallable<BackAnimationCont
             return;
         }
         try {
+            mPredictiveBackAnimationEnabled = Settings.Secure.getIntForUser(
+                    mContext.getContentResolver(), Settings.Secure.ARKUI_PREDICTIVE_BACK_ANIMATION,
+                    1, ActivityManager.getCurrentUser()) != 0;
             startLatencyTracking();
             if (mBackAnimationAdapter != null
                     && mShellBackAnimationRegistry.hasSupportedAnimatorsChanged()) {
@@ -637,7 +643,8 @@ public class BackAnimationController implements RemoteCallable<BackAnimationCont
                         mShellBackAnimationRegistry.getSupportedAnimators());
             }
             mBackNavigationInfo = mActivityTaskManager.startBackNavigation(
-                    mNavigationObserver, mBackAnimationAdapter);
+                    mNavigationObserver,
+                    mPredictiveBackAnimationEnabled ? mBackAnimationAdapter : null);
             onBackNavigationInfoReceived(mBackNavigationInfo, touchTracker);
         } catch (RemoteException remoteException) {
             Log.e(TAG, "Failed to initAnimation", remoteException);
@@ -761,7 +768,7 @@ public class BackAnimationController implements RemoteCallable<BackAnimationCont
     private void tryDispatchOnBackStarted(
             IOnBackInvokedCallback callback,
             BackMotionEvent backEvent) {
-        if (mOnBackStartDispatched
+        if (!mPredictiveBackAnimationEnabled || mOnBackStartDispatched
                 || callback == null
                 || (!mThresholdCrossed && mRequirePointerPilfer)) {
             return;

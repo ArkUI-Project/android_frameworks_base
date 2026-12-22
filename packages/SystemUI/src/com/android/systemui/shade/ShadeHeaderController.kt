@@ -363,6 +363,10 @@ constructor(
         applySeparatedShadeTransition()
     }
 
+    fun setSeparatedShadeTranslationX(translation: Float) {
+        header.translationX = translation
+    }
+
     private data class StatusBarLayer(
         val view: View,
         val originalAlpha: Float,

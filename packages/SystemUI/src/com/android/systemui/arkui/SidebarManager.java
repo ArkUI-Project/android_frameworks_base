@@ -73,7 +73,8 @@ public final class SidebarManager implements CoreStartable {
     private boolean bound;
     private int generation, stateGeneration;
     private String foreground = "";
-    private boolean foregroundUserMatches;
+    private volatile boolean foregroundUserMatches;
+    private boolean foregroundBelongsToOtherUser;
     private String[] recent = new String[0];
     private final Runnable retry = this::bind;
     private final Runnable taskRefresh = this::refreshTasks;
@@ -99,6 +100,7 @@ public final class SidebarManager implements CoreStartable {
         users.addCallback(new UserTracker.Callback() {
             @Override public void onUserChanged(int id, @NonNull Context userContext) {
                 unbind(); foreground = ""; foregroundUserMatches = false;
+                foregroundBelongsToOtherUser = false;
                 recent = new String[0]; bind();
             }
         }, main::post);
@@ -270,10 +272,12 @@ public final class SidebarManager implements CoreStartable {
         final List<UserInfo> profiles = users.getUserProfiles();
         final boolean recommend = configuration.getInt(RECOMMEND, 1) == 1;
         final String knownForeground = foreground;
+        final boolean knownForeignForeground = foregroundBelongsToOtherUser;
         final String[] previousRecent = recent;
         background.execute(() -> {
             String pkg = "";
             boolean userMatches = false;
+            boolean foreignForeground = knownForeignForeground;
             boolean parentUser = false;
             List<String> list = new ArrayList<>();
             try {
@@ -285,6 +289,12 @@ public final class SidebarManager implements CoreStartable {
                         && (parentUser || profiles.stream().anyMatch(profile ->
                                 profile.id == top.userId && profile.isEnabled()
                                         && (profile.isAppTwinProfile() || profile.isCloneProfile())));
+                if (top != null && top.displayId == Display.DEFAULT_DISPLAY) {
+                    final int topUserId = top.userId;
+                    foreignForeground = topUserId != user && profiles.stream().noneMatch(profile ->
+                            profile.id == topUserId && profile.isEnabled()
+                                    && (profile.isAppTwinProfile() || profile.isCloneProfile()));
+                }
                 if (userMatches) pkg = top.topActivity.getPackageName();
                 if (recommend && (!pkg.equals(knownForeground) || previousRecent.length == 0)) {
                     for (ActivityManager.RecentTaskInfo task : ActivityTaskManager.getInstance()
@@ -299,11 +309,13 @@ public final class SidebarManager implements CoreStartable {
             String topPackage = pkg;
             boolean ownsForeground = userMatches;
             boolean ownsGame = parentUser;
+            boolean belongsToOtherUser = foreignForeground;
             main.post(() -> {
                 taskQueryRunning = false;
                 if (sequence == stateGeneration && user == users.getUserId()) {
                     foreground = topPackage; foregroundUserMatches = ownsForeground;
                     foregroundIsParentUser = ownsGame;
+                    foregroundBelongsToOtherUser = belongsToOtherUser;
                     recent = list.toArray(new String[0]); sendEnvironment();
                 }
                 if (taskQueryPending) {
@@ -317,7 +329,7 @@ public final class SidebarManager implements CoreStartable {
     private void sendEnvironment() {
         IArkSidebar target = service;
         available = target != null && configuration.getInt(ENABLED, 0) == 1
-                && foregroundUserMatches && environmentAllowed();
+                && !foregroundBelongsToOtherUser && environmentAllowed();
         game.environment(available && foregroundIsParentUser, foreground);
         if (target == null || (target == lastEnvironmentTarget && available == lastAvailable
                 && foreground.equals(lastForeground) && Arrays.equals(recent, lastRecent))) return;
@@ -330,7 +342,7 @@ public final class SidebarManager implements CoreStartable {
 
     public Bundle getConfiguration() { return new Bundle(configuration); }
     public boolean isBackHoldEnabled() {
-        return available && configuration.getInt(ENABLED, 0) == 1
+        return available && foregroundUserMatches && configuration.getInt(ENABLED, 0) == 1
                 && configuration.getInt(READY, 0) == 1
                 && configuration.getInt(MODE, HANDLE) != HANDLE;
     }
