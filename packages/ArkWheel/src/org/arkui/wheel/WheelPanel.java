@@ -408,6 +408,7 @@ final class WheelPanel extends FrameLayout {
         LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(-1, 0, 1);
         bodyLp.topMargin = dp(c, 6);
         card.addView(libraryBody, bodyLp);
+        search.setElevation(dp(c, 1));
         search.setOnFocusChangeListener((v, focused) -> {
             if (focused) search.post(() -> c.getSystemService(InputMethodManager.class).showSoftInput(search, InputMethodManager.SHOW_IMPLICIT));
         });
@@ -572,7 +573,7 @@ final class WheelPanel extends FrameLayout {
         }
     }
     private void bindTile(LinearLayout row, WheelCatalog.Item item) {
-        Icon icon = new Icon(getContext(), item, prefs.on(MONOCHROME, true));
+        Icon icon = new Icon(getContext(), item, false);
         icon.setClickable(false); icon.setFocusable(false); icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         row.addView(icon, new LinearLayout.LayoutParams(dp(getContext(), 42), dp(getContext(), 42)));
         TextView title = text(getContext(), item.label, 11); title.setMaxLines(2); title.setGravity(Gravity.CENTER);
