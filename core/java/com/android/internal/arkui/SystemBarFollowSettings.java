@@ -10,6 +10,8 @@ import android.provider.Settings;
  * @hide
  */
 public final class SystemBarFollowSettings {
+    public static final int DEFAULT_NAVIGATION_BAR_FOLLOW = 0;
+
     private SystemBarFollowSettings() {}
 
     public static boolean isGestureNavigation(Context context) {
@@ -24,7 +26,7 @@ public final class SystemBarFollowSettings {
     public static boolean navigationEnabled(Context context, int user) {
         return isGestureNavigation(context) && Settings.System.getIntForUser(
                 context.getContentResolver(), Settings.System.ARKUI_NAVIGATION_BAR_FOLLOW,
-                1, user) != 0;
+                DEFAULT_NAVIGATION_BAR_FOLLOW, user) != 0;
     }
 
     public static boolean statusEnabled(Context context, int user) {
