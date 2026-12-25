@@ -186,19 +186,19 @@ class BackNavigationController {
 
             // In projected mode, main device remains unchanged when connected to external display.
             // System back should act independently per display instead of the top focused display.
-            final boolean inProjectedMode = isInProjectedMode(adapter.mOriginDisplayId);
-            if (inProjectedMode) {
+            final int originDisplayId = adapter != null ? adapter.mOriginDisplayId
+                    : INVALID_DISPLAY;
+            final DisplayContent originDisplay = wmService.mRoot.getDisplayContent(originDisplayId);
+            if (originDisplay != null && isInProjectedMode(originDisplayId)) {
                 // Updates current focus to null if not top focused display.
                 wmService.updateFocusedWindowLocked(UPDATE_FOCUS_NORMAL,
                         false /* updateInputWindows */);
-                final DisplayContent dc = wmService.mRoot.getDisplayContent(
-                        adapter.mOriginDisplayId);
-                window = dc.findFocusedWindow();
+                window = originDisplay.findFocusedWindow();
                 if (window == null) {
                     ProtoLog.w(WM_DEBUG_BACK_PREVIEW,
                             "No focused window on display %d, default to top current task's window",
-                            adapter.mOriginDisplayId);
-                    currentTask = dc.getFocusedRootTask();
+                            originDisplayId);
+                    currentTask = originDisplay.getFocusedRootTask();
                     if (currentTask != null) {
                         final ActivityRecord activity = currentTask.getTopVisibleActivity();
                         window = activity != null
@@ -322,7 +322,8 @@ class BackNavigationController {
             final boolean canInterruptInView = (window.mAttrs.privateFlags
                     & PRIVATE_FLAG_APP_PROGRESS_GENERATION_ALLOWED) != 0;
             infoBuilder.setAppProgressAllowed(canInterruptInView && !transferGestureToEmbedded
-                    && callbackInfo.isAnimationCallback());
+                    && callbackInfo.isAnimationCallback()
+                    && (adapter == null || adapter.isAnimationEnabled()));
             mNavigationMonitor.startMonitor(window, navigationObserver);
 
             int requestOverride = callbackInfo.getOverrideBehavior();

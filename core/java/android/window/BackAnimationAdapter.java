@@ -33,7 +33,8 @@ public class BackAnimationAdapter implements Parcelable {
     /** The display id where the back gesture is started. */
     public int mOriginDisplayId = INVALID_DISPLAY;
     private final IBackAnimationRunner mRunner;
-    private int[] mSupportedAnimators;
+    private int[] mSupportedAnimators = new int[0];
+    private boolean mAnimationEnabled = true;
 
     public BackAnimationAdapter(IBackAnimationRunner runner) {
         mRunner = runner;
@@ -44,10 +45,20 @@ public class BackAnimationAdapter implements Parcelable {
         mSupportedAnimators = new int[in.readInt()];
         in.readIntArray(mSupportedAnimators);
         mOriginDisplayId = in.readInt();
+        mAnimationEnabled = in.readBoolean();
     }
 
     public IBackAnimationRunner getRunner() {
         return mRunner;
+    }
+
+    /** Controls animation without discarding the display that owns the gesture. */
+    public void setAnimationEnabled(boolean enabled) {
+        mAnimationEnabled = enabled;
+    }
+
+    public boolean isAnimationEnabled() {
+        return mAnimationEnabled;
     }
 
     /** Update the latest animators in the system. */
@@ -70,6 +81,7 @@ public class BackAnimationAdapter implements Parcelable {
         dest.writeInt(mSupportedAnimators.length);
         dest.writeIntArray(mSupportedAnimators);
         dest.writeInt(mOriginDisplayId);
+        dest.writeBoolean(mAnimationEnabled);
     }
 
     public static final @android.annotation.NonNull Creator<BackAnimationAdapter> CREATOR =
@@ -87,7 +99,7 @@ public class BackAnimationAdapter implements Parcelable {
      * Check if the back type is animatable.
      */
     public boolean isAnimatable(@BackNavigationInfo.BackTargetType int backType) {
-        if (mSupportedAnimators == null) {
+        if (!mAnimationEnabled) {
             return false;
         }
         for (int i = mSupportedAnimators.length - 1; i >= 0; --i) {

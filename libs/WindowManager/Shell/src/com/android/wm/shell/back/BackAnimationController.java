@@ -637,14 +637,15 @@ public class BackAnimationController implements RemoteCallable<BackAnimationCont
                     mContext.getContentResolver(), Settings.Secure.ARKUI_PREDICTIVE_BACK_ANIMATION,
                     1, ActivityManager.getCurrentUser()) != 0;
             startLatencyTracking();
-            if (mBackAnimationAdapter != null
-                    && mShellBackAnimationRegistry.hasSupportedAnimatorsChanged()) {
-                mBackAnimationAdapter.updateSupportedAnimators(
-                        mShellBackAnimationRegistry.getSupportedAnimators());
+            if (mBackAnimationAdapter != null) {
+                mBackAnimationAdapter.setAnimationEnabled(mPredictiveBackAnimationEnabled);
+                if (mShellBackAnimationRegistry.hasSupportedAnimatorsChanged()) {
+                    mBackAnimationAdapter.updateSupportedAnimators(
+                            mShellBackAnimationRegistry.getSupportedAnimators());
+                }
             }
             mBackNavigationInfo = mActivityTaskManager.startBackNavigation(
-                    mNavigationObserver,
-                    mPredictiveBackAnimationEnabled ? mBackAnimationAdapter : null);
+                    mNavigationObserver, mBackAnimationAdapter);
             onBackNavigationInfoReceived(mBackNavigationInfo, touchTracker);
         } catch (RemoteException remoteException) {
             Log.e(TAG, "Failed to initAnimation", remoteException);

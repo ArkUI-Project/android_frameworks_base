@@ -55,6 +55,7 @@ import android.content.pm.ApplicationInfo;
 import android.content.res.Resources;
 import android.os.Bundle;
 import android.os.Looper;
+import android.os.Parcel;
 import android.os.RemoteCallback;
 import android.os.RemoteException;
 import android.platform.test.annotations.EnableFlags;
@@ -118,6 +119,7 @@ public class BackNavigationControllerTests extends WindowTestsBase {
         LocalServices.addService(WindowManagerInternal.class, mWindowManagerInternal);
         mBackAnimationAdapter = mock(BackAnimationAdapter.class);
         doReturn(true).when(mBackAnimationAdapter).isAnimatable(anyInt());
+        doReturn(true).when(mBackAnimationAdapter).isAnimationEnabled();
         Mockito.doNothing().when(mBackNavigationController).startAnimation();
         mNavigationMonitor = mock(BackNavigationController.NavigationMonitor.class);
         mRootHomeTask = initHomeActivity();
@@ -136,6 +138,48 @@ public class BackNavigationControllerTests extends WindowTestsBase {
 
         // verify if back animation would start.
         assertTrue("Animation scheduled", backNavigationInfo.isPrepareRemoteAnimation());
+    }
+
+    @Test
+    public void backNavigationWithAnimationsDisabledKeepsCallback() {
+        final Task task = createTopTaskWithActivity();
+        final IOnBackInvokedCallback callback = withSystemCallback(task);
+        final BackAnimationAdapter adapter = new BackAnimationAdapter(null);
+        adapter.mOriginDisplayId = mDefaultDisplay.getDisplayId();
+        final ArrayList<Integer> supported = new ArrayList<>();
+        supported.add(BackNavigationInfo.TYPE_RETURN_TO_HOME);
+        adapter.updateSupportedAnimators(supported);
+        adapter.setAnimationEnabled(false);
+
+        final Parcel parcel = Parcel.obtain();
+        try {
+            adapter.writeToParcel(parcel, 0);
+            parcel.setDataPosition(0);
+            final BackAnimationAdapter request = BackAnimationAdapter.CREATOR.createFromParcel(
+                    parcel);
+            assertThat(request.mOriginDisplayId).isEqualTo(adapter.mOriginDisplayId);
+            assertFalse(request.isAnimationEnabled());
+
+            final BackNavigationInfo info = mBackNavigationController.startBackNavigation(
+                    createNavigationObserver(null), request);
+            assertThat(info).isNotNull();
+            assertThat(info.getOnBackInvokedCallback()).isEqualTo(callback);
+            assertFalse(info.isPrepareRemoteAnimation());
+        } finally {
+            parcel.recycle();
+        }
+    }
+
+    @Test
+    public void backNavigationWithoutAdapterKeepsCallback() {
+        final Task task = createTopTaskWithActivity();
+        final IOnBackInvokedCallback callback = withSystemCallback(task);
+
+        final BackNavigationInfo info = mBackNavigationController.startBackNavigation(
+                createNavigationObserver(null), null);
+        assertThat(info).isNotNull();
+        assertThat(info.getOnBackInvokedCallback()).isEqualTo(callback);
+        assertFalse(info.isPrepareRemoteAnimation());
     }
 
     @Test
