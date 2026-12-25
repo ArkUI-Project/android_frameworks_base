@@ -60,8 +60,6 @@ import kotlin.math.roundToInt
 internal object AssistantGlassDefaults {
     val PillBlurRadius = 32.dp
     val SheetBlurRadius = 44.dp
-    val AmbientProgressiveRadius = 38.dp
-    val VoiceProgressiveRadius = 54.dp
 }
 
 internal enum class FrostedTone {
@@ -181,8 +179,7 @@ internal data class BlurSurfaceEntry(
 )
 
 /**
- * Coordinates cross-window SurfaceFlinger blur regions for every frosted Compose surface and the
- * smooth bottom progressive backdrop ramp in one frame-synchronized Transaction.
+ * Coordinates the cross-window blur regions of frosted Compose surfaces and the bottom tint.
  */
 internal class AssistantBlurController {
     var blurEnabled by mutableStateOf(false)
@@ -220,8 +217,7 @@ internal class AssistantBlurController {
     }
 
     /**
-     * Configures the bottom progressive bokeh ramp: active in compact & voice modes to melt
-     * underlying dock/app clutter smoothly, and faded out when the expanded frosted sheet covers it.
+     * Configures the bottom tint drawn behind the compact drawer.
      */
     fun configureBackdrop(voice: Boolean, ambientStrength: Float, color: Int, bottomInset: Int) {
         val clamped = ambientStrength.coerceIn(0f, 1f)
@@ -365,7 +361,6 @@ internal class AssistantBackdropView(
     private var gradientTop = Float.NaN
     private var gradientBottom = Float.NaN
     private var gradientColor = 0
-    private var gradientBlurred = false
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -405,11 +400,6 @@ internal class AssistantBackdropView(
         true
     }
 
-    private fun progressiveDepth(bottom: Float): Float {
-        val depthDp = if (controller.voiceMode) 320f else 280f
-        return minOf(bottom, resources.displayMetrics.density * depthDp)
-    }
-
     private fun buildRegions(): Array<FloatArray> {
         if (!controller.blurEnabled || width <= 0 || height <= 0) return emptyArray()
         getLocationInSurface(surfaceOrigin)
@@ -417,33 +407,9 @@ internal class AssistantBackdropView(
         val oy = surfaceOrigin[1].toFloat()
         val maxW = width.toFloat()
         val maxH = height.toFloat()
-        val density = resources.displayMetrics.density
-        val list = ArrayList<FloatArray>(controller.activeEntries().size + 1)
-
-        // 1. Progressive bottom-edge bokeh ramp: scale radius with strength at full alpha so
-        // invocation/dismissal grows blur smoothly instead of crossfading a full-radius blur seam.
-        val progressiveStrength = (controller.overlayStrength * controller.ambientStrength).coerceIn(0f, 1f)
-        if (progressiveStrength > 0.005f) {
-            val bottom = (maxH - controller.bottomInset).coerceAtLeast(0f)
-            val depth = progressiveDepth(bottom)
-            if (depth > 1f) {
-                val radiusDp = if (controller.voiceMode) {
-                    AssistantGlassDefaults.VoiceProgressiveRadius.value
-                } else {
-                    AssistantGlassDefaults.AmbientProgressiveRadius.value
-                }
-                val radius = (density * radiusDp * progressiveStrength).roundToInt().coerceIn(0, 256)
-                if (radius > 0) {
-                    list.add(floatArrayOf(
-                        radius.toFloat(), 1f, ox, oy + bottom - depth, ox + maxW, oy + bottom,
-                        0f, 0f, 0f, 0f, 1f,
-                    ))
-                }
-            }
-        }
-
-        // 2. Per-surface rounded-rect frosted glass regions (replaces progressive region cleanly).
-        for (entry in controller.activeEntries()) {
+        val entries = controller.activeEntries()
+        val list = ArrayList<FloatArray>(entries.size)
+        for (entry in entries) {
             val coords = entry.coordinates
             if (!coords.isAttached) continue
             val rawAlpha = entry.alphaProvider().coerceIn(0f, 1f)
@@ -510,14 +476,13 @@ internal class AssistantBackdropView(
         val strength = (controller.overlayStrength * controller.ambientStrength).coerceIn(0f, 1f)
         if (strength <= 0.01f) return
         val bottom = (height - controller.bottomInset).coerceAtLeast(0).toFloat()
-        val depth = progressiveDepth(bottom)
+        val depth = minOf(bottom, resources.displayMetrics.density * 280f)
         if (depth <= 0f) return
         val top = bottom - depth
         val rgb = controller.scrimColor and 0x00ffffff
-        val blurred = controller.blurEnabled
         scrimPaint.alpha = (strength * 255).toInt()
-        if (gradientTop != top || gradientBottom != bottom || gradientColor != rgb || gradientBlurred != blurred) {
-            val maxAlpha = if (blurred) 0x3e else 0x76
+        if (gradientTop != top || gradientBottom != bottom || gradientColor != rgb) {
+            val maxAlpha = 0x76
             val stops = floatArrayOf(0f, 0.16f, 0.32f, 0.50f, 0.68f, 0.85f, 1f)
             val weights = floatArrayOf(0f, 0.015f, 0.06f, 0.16f, 0.34f, 0.64f, 1f)
             val colors = IntArray(stops.size) { index ->
@@ -530,7 +495,7 @@ internal class AssistantBackdropView(
                 stops,
                 Shader.TileMode.CLAMP,
             )
-            gradientTop = top; gradientBottom = bottom; gradientColor = rgb; gradientBlurred = blurred
+            gradientTop = top; gradientBottom = bottom; gradientColor = rgb
         }
         canvas.drawRect(0f, top, width.toFloat(), bottom, scrimPaint)
     }
