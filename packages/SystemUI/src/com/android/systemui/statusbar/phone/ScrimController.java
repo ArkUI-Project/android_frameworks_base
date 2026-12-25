@@ -145,6 +145,7 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
      */
     public static final int OPAQUE = 2;
     private boolean mClipsQsScrim;
+    private boolean mNotificationsScrimHidden;
 
     /**
      * Whether an activity is launching over the lockscreen. During the launch animation, we want to
@@ -456,6 +457,9 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
     public void attachViews(ScrimView behindScrim, ScrimView notificationsScrim,
                             ScrimView scrimInFront) {
         mNotificationsScrim = notificationsScrim;
+        if (mNotificationsScrimHidden) {
+            mNotificationsScrim.setVisibility(View.INVISIBLE);
+        }
         mScrimBehind = behindScrim;
         mScrimInFront = scrimInFront;
         updateThemeColors();
@@ -894,6 +898,15 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
     }
 
 
+    /** Hide the notification backdrop while the separate control center owns the shade. */
+    public void setNotificationsScrimHidden(boolean hidden) {
+        if (mNotificationsScrimHidden == hidden) return;
+        mNotificationsScrimHidden = hidden;
+        if (mNotificationsScrim != null) {
+            mNotificationsScrim.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+        }
+    }
+
     /**
      * Set bounds for notifications background, all coordinates are absolute
      */
@@ -910,7 +923,7 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
         }
 
         // Only clip if the notif scrim is visible
-        if (mNotificationsAlpha > 0f) {
+        if (!mNotificationsScrimHidden && mNotificationsAlpha > 0f) {
             mKeyguardInteractor.setTopClippingBounds((int) top);
         } else {
             mKeyguardInteractor.setTopClippingBounds(null);

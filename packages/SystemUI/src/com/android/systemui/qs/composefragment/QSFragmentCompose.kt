@@ -16,6 +16,7 @@
 
 package com.android.systemui.qs.composefragment
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
@@ -67,6 +68,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.approachLayout
 import androidx.compose.ui.layout.layout
@@ -75,6 +77,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -86,6 +89,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.util.fastRoundToInt
@@ -831,6 +835,26 @@ constructor(
         }
     }
 
+    /** A short stagger from the control-center edge, sampled from the real drag height. */
+    @Composable
+    private fun Modifier.controlCenterReveal(delay: Float, rise: Dp): Modifier {
+        if (!separatedShadeEnabled || !ValueAnimator.areAnimatorsEnabled()) return this
+        val fromRight = LocalLayoutDirection.current != LayoutDirection.Rtl
+        return graphicsLayer {
+            val fraction = viewModel.panelExpansionFraction.coerceIn(0f, 1f)
+            val progress = ((fraction - delay) / (1f - delay)).coerceIn(0f, 1f)
+            val remaining = 1f - progress
+            val easedRemaining = remaining * remaining * remaining
+            transformOrigin = TransformOrigin(if (fromRight) .82f else .18f, 0f)
+            translationX = (if (fromRight) 1f else -1f) * 36.dp.toPx() * easedRemaining
+            translationY = -rise.toPx() * easedRemaining
+            scaleX = 1f - .19f * easedRemaining
+            scaleY = scaleX
+            val reveal = (progress / .48f).coerceIn(0f, 1f)
+            alpha = reveal * reveal * (3f - 2f * reveal)
+        }
+    }
+
     @Composable
     private fun ContentScope.QuickSettingsElement(modifier: Modifier = Modifier) {
         val qqsPadding = viewModel.qqsHeaderHeight
@@ -893,13 +917,16 @@ constructor(
                             modifier = Modifier.height { qqsPadding + qsExtraPadding.roundToPx() }
                         )
                         val BrightnessSlider: @Composable () -> Unit = {
-                            Element(Elements.BrightnessSlider, modifier = modifier) {
+                            Element(
+                                Elements.BrightnessSlider,
+                                modifier = modifier.controlCenterReveal(.08f, 32.dp),
+                            ) {
                                 BrightnessSlider(viewModel, layoutState)
                             }
                         }
                         val TileGrid =
                             @Composable {
-                                Box {
+                                Box(Modifier.controlCenterReveal(.20f, 65.dp)) {
                                     GridAnchor()
 
                                     // When always compose is false, this will always be true, and
@@ -930,6 +957,7 @@ constructor(
                             @Composable {
                                 if (viewModel.qsMediaVisible) {
                                     MediaObject(
+                                        modifier = Modifier.controlCenterReveal(.14f, 46.dp),
                                         mediaHost = viewModel.qsMediaHost,
                                         mediaLogger = mediaLogger,
                                         mediaViewModelFactory = viewModel.mediaViewModelFactory,
@@ -967,7 +995,8 @@ constructor(
                 QuickSettingsTheme {
                     Element(
                         Elements.FooterActions,
-                        Modifier.sysuiResTag(ResIdTags.qsFooterActions),
+                        Modifier.sysuiResTag(ResIdTags.qsFooterActions)
+                            .controlCenterReveal(.28f, 78.dp),
                     ) {
                         FooterActions(viewModel = viewModel.footerActionsViewModel)
                     }

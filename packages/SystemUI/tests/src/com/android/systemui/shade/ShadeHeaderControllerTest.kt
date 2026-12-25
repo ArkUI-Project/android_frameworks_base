@@ -26,6 +26,7 @@ import android.content.res.XmlResourceParser
 import android.graphics.Insets
 import android.graphics.Rect
 import android.testing.AndroidTestingRunner
+import android.text.Layout
 import android.view.Display
 import android.view.DisplayCutout
 import android.view.View
@@ -487,6 +488,26 @@ class ShadeHeaderControllerTest : SysuiTestCase() {
         systemIconsHoverContainer.performClick()
 
         assertThat(wasRun).isTrue()
+    }
+
+    @Test
+    fun separatedNotificationHeaderWaitsForLayoutAndDoesNotFollowHorizontalOffset() {
+        shadeHeaderController.setStandalonePanel(enabled = true, showingControlCenter = false)
+        shadeHeaderController.setPanelExpansion(true, 150f, .3f, 0f)
+        assertThat(viewAlpha).isEqualTo(0f)
+
+        whenever(view.width).thenReturn(400)
+        whenever(view.height).thenReturn(160)
+        whenever(clock.width).thenReturn(80)
+        whenever(clock.layout).thenReturn(mock<Layout>())
+        shadeHeaderController.setPanelExpansion(true, 150f, .3f, 0f)
+        assertThat(viewAlpha).isEqualTo(1f)
+
+        Mockito.clearInvocations(view)
+        shadeHeaderController.setSeparatedPageTransition(.5f)
+        verify(view, Mockito.never()).translationX = Mockito.anyFloat()
+        shadeHeaderController.setPanelExpansion(false, 0f, 0f, 0f)
+        assertThat(viewAlpha).isEqualTo(0f)
     }
 
     @Test

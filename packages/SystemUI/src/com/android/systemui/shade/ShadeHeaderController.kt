@@ -18,6 +18,7 @@ package com.android.systemui.shade
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.IdRes
 import android.app.PendingIntent
 import android.app.StatusBarManager
@@ -264,12 +265,15 @@ constructor(
     private var separatedShadeEnabled = false
     private var showingControlCenter = false
     private var separatedExpandedHeight = 0f
+    private var separatedPageTransition = 0f
     private var separatedTransitionProgress = 0f
     private var separatedPropertiesApplied = false
+    private var updatingPanel = false
     private var statusBarView: View? = null
     private var statusClockId = View.NO_ID
     private var lastStatusClockView: TextView? = null
     private var lastStatusClockAnchor: ClockAnchor? = null
+    private var statusIconsAnchor: SystemIconsAnchor? = null
     private var lastHeaderClockAnchor: ClockAnchor? = null
     private var clockTypographyKey: ClockTypographyKey? = null
     private val statusBarLayers = mutableListOf<StatusBarLayer>()
@@ -279,7 +283,9 @@ constructor(
     private var statusHandoffCount = 0
     private val statusBarAnchorViews = mutableListOf<View>()
     private val separatedLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-        if (statusBarView != null) lastStatusClockAnchor = statusClockAnchor()
+        if (!separatedPropertiesApplied && statusBarView != null) {
+            lastStatusClockAnchor = statusClockAnchor()
+        }
         applySeparatedShadeTransition()
     }
     private val clockLayoutListener = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
@@ -298,19 +304,25 @@ constructor(
 
     /** Only the separated notification page uses its own header layout. */
     fun setStandalonePanel(enabled: Boolean, showingControlCenter: Boolean) {
-        val notificationPanel = enabled && !showingControlCenter
-        if (separatedShadeEnabled == enabled && this.showingControlCenter == showingControlCenter &&
+        val controlCenter = enabled && showingControlCenter
+        val notificationPanel = enabled && !controlCenter
+        if (separatedShadeEnabled == enabled && this.showingControlCenter == controlCenter &&
             standalonePanel == notificationPanel) return
-        restoreSeparatedProperties()
-        separatedShadeEnabled = enabled
-        this.showingControlCenter = showingControlCenter
-        standalonePanel = notificationPanel
-        updateStandaloneTypography()
-        updateCarrierGroupPadding()
-        updateTransition()
-        if (::mShadeCarrierGroupController.isInitialized) updateListeners()
-        header.requestApplyInsets()
-        applySeparatedShadeTransition()
+        deferPanelTransforms {
+            separatedShadeEnabled = enabled
+            this.showingControlCenter = controlCenter
+            standalonePanel = notificationPanel
+            if (!enabled) {
+                header.importantForAccessibility = originalHeaderAccessibility
+                header.alpha =
+                    ShadeInterpolation.getContentAlpha(shadeExpandedFraction.coerceIn(0f, 1f))
+            }
+            updateStandaloneTypography()
+            updateCarrierGroupPadding()
+            updateTransition()
+            if (::mShadeCarrierGroupController.isInitialized) updateListeners()
+            header.requestApplyInsets()
+        }
     }
 
     /** The actual collapsed status bar supplies anchors for any configured clock position. */
@@ -324,19 +336,20 @@ constructor(
         for (id in intArrayOf(R.id.status_bar_start_side_container, R.id.centered_area,
             R.id.status_bar_end_side_container)) {
             view.findViewById<View>(id)?.let {
-                statusBarLayers.add(StatusBarLayer(it, it.alpha, it.importantForAccessibility))
+                statusBarLayers.add(StatusBarLayer(it))
             }
         }
         statusBarAnchorViews.add(view)
         for (id in intArrayOf(R.id.clock, R.id.clock_center, R.id.clock_right, R.id.system_icons)) {
             view.findViewById<View>(id)?.let {
                 statusBarAnchorViews.add(it)
-                statusBarMasks.add(StatusBarMask(it, it.clipBounds?.let(::Rect)))
+                statusBarMasks.add(StatusBarMask(it))
             }
         }
         statusBarAnchorViews.forEach { it.addOnLayoutChangeListener(separatedLayoutListener) }
-        // Cache the configured clock while the shade is closed, before its native owner hides it.
+        // Capture the desktop anchors before their native owner hides them.
         lastStatusClockAnchor = statusClockAnchor()
+        statusIconsAnchor = sourceSystemIconsAnchor()
         applySeparatedShadeTransition()
     }
 
@@ -352,49 +365,87 @@ constructor(
         statusClockId = View.NO_ID
         lastStatusClockView = null
         lastStatusClockAnchor = null
+        statusIconsAnchor = null
         clearClockTypography()
         applySeparatedShadeTransition()
     }
 
-    /** A reversible transition driven directly by the panel's physical drag height. */
-    fun setSeparatedShadeExpansion(expandedHeight: Float) {
-        separatedExpandedHeight = if (expandedHeight.isFinite()) expandedHeight.coerceAtLeast(0f)
-            else 0f
+    /** Publish clipping visibility and both expansion fractions together for this frame. */
+    fun setPanelExpansion(
+        visible: Boolean,
+        expandedHeight: Float,
+        shadeFraction: Float,
+        qsFraction: Float,
+    ) {
+        deferPanelTransforms {
+            separatedExpandedHeight = if (expandedHeight.isFinite()) {
+                expandedHeight.coerceAtLeast(0f)
+            } else {
+                0f
+            }
+            qsVisible = visible
+            shadeExpandedFraction = shadeFraction
+            qsExpandedFraction = qsFraction
+        }
         applySeparatedShadeTransition()
     }
 
-    fun setSeparatedShadeTranslationX(translation: Float) {
-        header.translationX = translation
+    private inline fun deferPanelTransforms(update: () -> Unit) {
+        val wasUpdating = updatingPanel
+        updatingPanel = true
+        try {
+            update()
+        } finally {
+            updatingPanel = wasUpdating
+        }
     }
 
-    private data class StatusBarLayer(
-        val view: View,
-        val originalAlpha: Float,
-        val originalAccessibility: Int,
-    ) {
+    /** Horizontal gestures move page content and fade the stationary header at the swap. */
+    fun setSeparatedPageTransition(progress: Float) {
+        if (separatedPageTransition == progress) return
+        separatedPageTransition = progress
+        applySeparatedShadeTransition()
+    }
+
+    private class StatusBarLayer(val view: View) {
+        private var active = false
+        private var originalTransitionAlpha = 1f
+        private var originalAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+
         fun setReveal(alpha: Float) {
-            view.alpha = originalAlpha * alpha
+            if (!active) {
+                originalTransitionAlpha = view.transitionAlpha
+                originalAccessibility = view.importantForAccessibility
+                active = true
+            }
+            // The status bar's own alpha can change during a pull (e.g. a heads-up alert).
+            // Compose with that alpha instead of restoring a stale value from view attachment.
+            val reveal = originalTransitionAlpha * alpha
+            if (view.transitionAlpha != reveal) view.transitionAlpha = reveal
             view.importantForAccessibility = if (alpha <= 0f)
                 View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else originalAccessibility
         }
 
         fun restore() {
-            view.alpha = originalAlpha
+            if (!active) return
+            view.transitionAlpha = originalTransitionAlpha
             view.importantForAccessibility = originalAccessibility
+            active = false
         }
     }
 
-    private data class StatusBarMask(
-        val view: View,
-        val originalClip: Rect?,
-        val originalAccessibility: Int = view.importantForAccessibility,
-    ) {
+    private class StatusBarMask(val view: View) {
+        var originalClip: Rect? = null
+            private set
+        private var originalAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         private var masked = false
 
         fun hideDuplicate() {
             if (masked) return
+            originalClip = view.clipBounds
+            originalAccessibility = view.importantForAccessibility
             // Keep the native child laid out and ready, while drawing its sharp header counterpart.
-            view.clipBounds = Rect(0, 0, 0, 0)
+            view.clipBounds = Rect()
             view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             masked = true
         }
@@ -408,6 +459,7 @@ constructor(
     }
 
     private data class ClockAnchor(val x: Float, val baseline: Float, val textSize: Float)
+    private data class SystemIconsAnchor(val edgeX: Float, val centerY: Float)
 
     private data class ClockTypographyKey(
         val source: Typeface,
@@ -524,8 +576,16 @@ constructor(
     }
 
     private fun applySeparatedShadeTransition() {
-        val active = header.isAttachedToWindow && !qsDisabled && separatedShadeEnabled &&
-            separatedExpandedHeight > 0f
+        if (updatingPanel || (!separatedShadeEnabled && !separatedPropertiesApplied)) return
+        // The desktop owns the labels until the destination can draw their replacements.
+        val destinationReady = if (showingControlCenter) {
+            headerSystemIcons.width > 0 || (privacyChipVisible && privacyContainer.width > 0)
+        } else {
+            clock.width > 0 && clock.layout != null
+        }
+        val active = separatedShadeEnabled && qsVisible && !qsDisabled &&
+            separatedExpandedHeight > 0f && header.isAttachedToWindow &&
+            header.width > 0 && header.height > 0 && destinationReady
         val shadeSurface = header.rootSurfaceControl
         val statusSurface = statusBarView?.rootSurfaceControl
         val sync = if (active != separatedPropertiesApplied && shadeSurface != null &&
@@ -540,16 +600,15 @@ constructor(
                 lastStatusHandoffSynchronized = shadeAdded && statusAdded
                 statusHandoffCount++
             }
-            applySeparatedShadeProperties()
+            applySeparatedShadeProperties(active)
         } finally {
             // Release any registered root even when the other registration failed.
             sync?.markSyncReady()
         }
     }
 
-    private fun applySeparatedShadeProperties() {
-        if (!header.isAttachedToWindow || qsDisabled || !separatedShadeEnabled ||
-            separatedExpandedHeight <= 0f) {
+    private fun applySeparatedShadeProperties(active: Boolean) {
+        if (!active) {
             separatedTransitionProgress = 0f
             restoreSeparatedProperties()
             if (separatedShadeEnabled) {
@@ -560,26 +619,25 @@ constructor(
             }
             return
         }
-        if (!separatedPropertiesApplied) nativeClockClickable = clock.isClickable
+        if (!separatedPropertiesApplied) {
+            nativeClockClickable = clock.isClickable
+            lastStatusClockAnchor = statusClockAnchor()
+            statusIconsAnchor = sourceSystemIconsAnchor()
+        }
         separatedPropertiesApplied = true
-        val progress = if (shadeExpandedFraction.isFinite() && shadeExpandedFraction >= 0f)
+        val fraction = if (shadeExpandedFraction.isFinite() && shadeExpandedFraction >= 0f)
             shadeExpandedFraction.coerceIn(0f, 1f)
         else (separatedExpandedHeight / header.rootView.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val progress = if (ValueAnimator.areAnimatorsEnabled()) fraction else 1f
         separatedTransitionProgress = progress
         if (!customizing && !customizerAnimating) header.alpha = 1f
         header.clipChildren = false
         header.clipToPadding = false
         header.importantForAccessibility = originalHeaderAccessibility
-        header.translationX = 0f
-        header.translationY = 0f
-        header.scaleX = 1f
-        header.scaleY = 1f
 
-        val sourceClock = statusClockAnchor()
-        lastStatusClockAnchor = sourceClock
-        val statusClockFade = progressBetween(progress, 0f, 0.24f)
-        // Clock/system duplicates stay clipped beneath the blur. Remaining status content,
-        // including notification icons, fades reversibly instead of disappearing on DOWN.
+        val sourceClock = lastStatusClockAnchor ?: statusClockAnchor()
+        val statusClockFade = progressBetween(progress, .02f, .24f)
+        // In the first drawable frame the aligned header children replace the desktop copies.
         statusBarMasks.forEach { it.hideDuplicate() }
         statusBarSourceReveal = 1f - statusClockFade
         statusBarLayers.forEach { it.setReveal(statusBarSourceReveal) }
@@ -591,19 +649,24 @@ constructor(
         clock.pivotX = clock.totalPaddingLeft +
             (clock.layout?.takeIf { it.lineCount > 0 }?.getLineLeft(0) ?: 0f)
         clock.pivotY = targetClock.baseline - layoutPositionOnScreen(clock).y
-        val clockMovement = if (showingControlCenter) 0f else progress
+        val clockMovement = if (showingControlCenter) 0f
+            else progressBetween(progress, 0f, .94f)
         updateClockTypography()
         clock.scaleX = startScale + (1f - startScale) * clockMovement
         clock.scaleY = clock.scaleX
         clock.translationX = (sourceClock.x - targetClock.x) * (1f - clockMovement)
         clock.translationY = (sourceClock.baseline - targetClock.baseline) * (1f - clockMovement)
-        clock.alpha = if (showingControlCenter) 1f - statusClockFade else 1f
+        val primaryReveal = 1f - progressBetween(separatedPageTransition, .45f, .98f)
+        clock.alpha = (if (showingControlCenter) 1f - statusClockFade else 1f) * primaryReveal
         clock.isClickable = nativeClockClickable && !showingControlCenter
         clock.importantForAccessibility = if (showingControlCenter)
             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else originalClockAccessibility
 
-        date.alpha = progressBetween(progress, 0.48f, 0.88f)
-        mShadeCarrierGroup.alpha = progressBetween(progress, 0.62f, 1f)
+        val labelsReveal = 1f - progressBetween(separatedPageTransition, .25f, .85f)
+        val dateStart = if (showingControlCenter) .30f else .48f
+        val carrierStart = if (showingControlCenter) .40f else .62f
+        date.alpha = progressBetween(progress, dateStart, .85f) * labelsReveal
+        mShadeCarrierGroup.alpha = progressBetween(progress, carrierStart, .95f) * labelsReveal
         date.importantForAccessibility = if (date.alpha <= 0f)
             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else originalDateAccessibility
         mShadeCarrierGroup.importantForAccessibility = if (mShadeCarrierGroup.alpha <= 0f)
@@ -611,45 +674,58 @@ constructor(
         date.translationX = 0f
         date.translationY = (sourceClock.baseline - textAnchor(date).baseline) * (1f - progress)
         mShadeCarrierGroup.translationX = 0f
-        val iconsPosition = layoutPositionOnScreen(headerSystemIcons)
-        val sourceIcons = statusBarView?.findViewById<View>(R.id.system_icons)
-        val sourcePosition = sourceIcons?.takeIf { it.width > 0 && it.height > 0 }
-            ?.let { layoutPositionOnScreen(it) }
-        val statusInsets = statusBarContentInsetsProvider
-            ?.getStatusBarContentInsetsForCurrentRotation()
-        val sourceRight = if (sourcePosition != null && sourceIcons != null)
-            sourcePosition.x + sourceIcons.width - sourceIcons.paddingRight -
-                (sourceIcons.findViewById<View>(R.id.right_clock_layout)?.width ?: 0)
-        else (statusBarView?.width?.takeIf { it > 0 } ?: header.width).toFloat() -
-            (statusInsets?.right ?: header.paddingRight)
-        val sourceCenterY = if (sourcePosition != null && sourceIcons != null)
-            sourcePosition.y + sourceIcons.height / 2f
-        else resources.getDimension(R.dimen.qs_header_height) / 2f
+        val sourceIcons = statusIconsAnchor ?: sourceSystemIconsAnchor()
         val carrierPosition = layoutPositionOnScreen(mShadeCarrierGroup)
         val targetCarrierCenterY = carrierPosition.y + mShadeCarrierGroup.height / 2f
         mShadeCarrierGroup.translationY =
-            (sourceCenterY - targetCarrierCenterY) * (1f - progress)
-        val targetRight = iconsPosition.x + headerSystemIcons.width -
-            headerSystemIcons.paddingRight - systemIconsHoverContainer.paddingRight
-        val targetCenterY = iconsPosition.y + headerSystemIcons.height / 2f
-        val iconMovement = progress
-        headerSystemIcons.translationX = (sourceRight - targetRight) * (1f - iconMovement)
-        headerSystemIcons.translationY = (sourceCenterY - targetCenterY) * (1f - iconMovement)
-        val privacyPosition = layoutPositionOnScreen(privacyContainer)
-        privacyContainer.translationX =
-            (sourceRight - privacyPosition.x - privacyContainer.width) * (1f - iconMovement)
-        privacyContainer.translationY =
-            (sourceCenterY - privacyPosition.y - privacyContainer.height / 2f) * (1f - iconMovement)
+            (sourceIcons.centerY - targetCarrierCenterY) * (1f - progress)
+        val iconMovement = if (showingControlCenter) progressBetween(progress, 0f, .88f) else 0f
+        positionSystemIconGroup(headerSystemIcons, sourceIcons, iconMovement)
+        positionSystemIconGroup(privacyContainer, sourceIcons, iconMovement)
         val iconsAlpha = if (showingControlCenter) 1f
-            else 1f - progressBetween(progress, 0.10f, 0.40f)
-        headerSystemIcons.alpha = if (!privacyChipVisible) iconsAlpha else 0f
-        privacyContainer.alpha = if (privacyChipVisible) iconsAlpha else 0f
+            else 1f - progressBetween(progress, .01f, .24f)
+        headerSystemIcons.alpha = if (!privacyChipVisible) iconsAlpha * primaryReveal else 0f
+        privacyContainer.alpha = if (privacyChipVisible) iconsAlpha * primaryReveal else 0f
         for (view in arrayOf(headerSystemIcons, privacyContainer)) {
             view.importantForAccessibility = if (view.alpha <= 0f)
                 View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             else if (view === headerSystemIcons) originalIconsAccessibility
             else originalPrivacyAccessibility
         }
+    }
+
+    private fun sourceSystemIconsAnchor(): SystemIconsAnchor {
+        val source = statusBarView?.findViewById<View>(R.id.system_icons)
+            ?.takeIf { it.width > 0 && it.height > 0 }
+        if (source != null) {
+            val position = layoutPositionOnScreen(source)
+            val rightClockWidth = source.findViewById<View>(R.id.right_clock_layout)
+                ?.takeIf { it.visibility == View.VISIBLE }?.width ?: 0
+            val edge = if (header.isLayoutRtl) position.x + source.paddingLeft
+                else position.x + source.width - source.paddingRight - rightClockWidth
+            return SystemIconsAnchor(edge, position.y + source.height / 2f)
+        }
+        val bar = statusBarView
+        val position = bar?.let { layoutPositionOnScreen(it) } ?: layoutPositionOnScreen(header)
+        val width = bar?.width?.takeIf { it > 0 } ?: header.width
+        val height = bar?.height?.takeIf { it > 0 }
+            ?: resources.getDimensionPixelSize(R.dimen.qs_header_height)
+        val insets = statusBarContentInsetsProvider?.getStatusBarContentInsetsForCurrentRotation()
+        val edge = if (header.isLayoutRtl) position.x + (insets?.left ?: header.paddingLeft)
+            else position.x + width - (insets?.right ?: header.paddingRight)
+        return SystemIconsAnchor(edge, position.y + height / 2f)
+    }
+
+    private fun positionSystemIconGroup(view: View, source: SystemIconsAnchor, progress: Float) {
+        val position = layoutPositionOnScreen(view)
+        val edge = if (header.isLayoutRtl) {
+            position.x + view.paddingLeft
+        } else {
+            val inset = if (view === headerSystemIcons) systemIconsHoverContainer.paddingRight else 0
+            position.x + view.width - view.paddingRight - inset
+        }
+        view.translationX = (source.edgeX - edge) * (1f - progress)
+        view.translationY = (source.centerY - position.y - view.height / 2f) * (1f - progress)
     }
 
     private fun restoreSeparatedProperties() {
@@ -660,6 +736,7 @@ constructor(
         statusBarSourceReveal = 1f
         separatedPropertiesApplied = false
         header.alpha = ShadeInterpolation.getContentAlpha(shadeExpandedFraction.coerceIn(0f, 1f))
+        statusIconsAnchor = null
         header.translationX = 0f
         header.translationY = 0f
         header.scaleX = 1f
@@ -765,8 +842,8 @@ constructor(
     var shadeExpandedFraction = -1f
         set(value) {
             if ((qsVisible || separatedShadeEnabled) && field != value) {
-                if (!separatedShadeEnabled) header.alpha = ShadeInterpolation.getContentAlpha(value)
                 field = value
+                if (!separatedShadeEnabled) header.alpha = ShadeInterpolation.getContentAlpha(value)
                 updateIgnoredSlots()
             }
             applySeparatedShadeTransition()
@@ -1418,7 +1495,7 @@ constructor(
             "translationY=${headerSystemIcons.translationY}")
         for (layer in statusBarLayers) {
             pw.println("statusParentAlpha[${resources.getResourceEntryName(layer.view.id)}]: " +
-                layer.view.alpha)
+                layer.view.alpha * layer.view.transitionAlpha)
         }
     }
 

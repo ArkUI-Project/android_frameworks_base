@@ -1503,10 +1503,18 @@ public final class NotificationPanelViewController implements
             });
         }
         if (mBarState == SHADE && mFixedDuration == NO_FIXED_DURATION) {
-            long duration = expand ? 460L : Math.round(380f / Math.max(.1f, collapseSpeedUpFactor));
+            final boolean controlCenter = mQsController.isDualControlCenterShowing();
+            final long duration = expand ? (controlCenter ? 420L : 460L)
+                    : Math.round((controlCenter ? 300f : 380f)
+                            / Math.max(.1f, collapseSpeedUpFactor));
             animator.setDuration(duration);
-            animator.setInterpolator(new DampedSpringInterpolator(
-                    vel, mHeightAnimationDistance, duration));
+            if (mQsController.isDualShadeEnabled()) {
+                animator.setInterpolator(mQsController.createShadeSpring(
+                        vel, mHeightAnimationDistance, duration, /* resize= */ false));
+            } else {
+                animator.setInterpolator(new DampedSpringInterpolator(
+                        vel, mHeightAnimationDistance, duration));
+            }
         }
         animator.addListener(new AnimatorListenerAdapter() {
             private boolean mCancelled;
@@ -2853,11 +2861,15 @@ public final class NotificationPanelViewController implements
 
     @VisibleForTesting
     void notifyExpandingStarted() {
+        notifyExpandingStarted(/* fromQsFling= */ false);
+    }
+
+    void notifyExpandingStarted(boolean fromQsFling) {
         if (!mExpanding) {
             DejankUtils.notifyRendererOfExpensiveFrame(mView, "notifyExpandingStarted");
             mExpanding = true;
             mIsExpandingOrCollapsing = true;
-            mQsController.onExpandingStarted(mQsController.getFullyExpanded());
+            mQsController.onExpandingStarted(mQsController.getFullyExpanded(), fromQsFling);
         }
     }
 
