@@ -159,4 +159,6 @@
     <string name="ime_voice_cancelled">Dictation cancelled</string>
     <string name="microphone_permission">Microphone access</string>
     <string name="power_menu_hold_hint">Keep holding the power button for 5 seconds to open the power menu</string>
+    <string name="voice_read_aloud">Read aloud</string>
+    <string name="voice_playback_failed">Local speech playback failed</string>
 </resources>

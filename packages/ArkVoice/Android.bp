@@ -1,0 +1,72 @@
+// Copyright (C) 2026 The ArkUI Project; SPDX-License-Identifier: Apache-2.0
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+android_app {
+    name: "ArkVoice",
+    defaults: ["platform_app_defaults"],
+    srcs: ["src/**/*.kt"],
+    platform_apis: true,
+    certificate: "platform",
+    system_ext_specific: true,
+    compile_multilib: "64",
+    static_libs: ["ArkVoiceSherpaRuntime"],
+    jni_libs: ["libsherpa-onnx-jni"],
+    use_embedded_native_libs: true,
+    required: [
+        "arkvoice-default-permissions",
+        "ArkVoiceSttModels",
+        "ArkVoiceTtsModels",
+        "ArkVoicePhonemizerData",
+    ],
+    optimize: { enabled: false },
+}
+
+prebuilt_etc {
+    name: "arkvoice-default-permissions",
+    src: "permissions/org.arkui.voice.xml",
+    relative_install_path: "default-permissions",
+    filename_from_src: true,
+    system_ext_specific: true,
+}
+
+license {
+    name: "ArkVoiceRuntimeLicense",
+    license_kinds: [
+        "SPDX-license-identifier-Apache-2.0",
+        "SPDX-license-identifier-MIT",
+        "SPDX-license-identifier-GPL-3.0-or-later",
+        "legacy_notice",
+    ],
+    license_text: [
+        "third_party/sherpa/LICENSE",
+        "third_party/sherpa/LICENSE.espeak",
+        "third_party/sherpa/LICENSE.onnxruntime",
+        "third_party/sherpa/NOTICE",
+        "third_party/sherpa/ONNXRuntime-ThirdPartyNotices.txt",
+    ],
+}
+
+java_import {
+    name: "ArkVoiceSherpaRuntime",
+    jars: ["third_party/sherpa/classes.jar"],
+    sdk_version: "current",
+    licenses: ["ArkVoiceRuntimeLicense"],
+    visibility: ["//visibility:private"],
+}
+
+cc_prebuilt_library_shared {
+    name: "libsherpa-onnx-jni",
+    system_ext_specific: true,
+    compile_multilib: "64",
+    arch: {
+        arm64: { srcs: ["third_party/sherpa/libsherpa-onnx-jni.so"] },
+        x86_64: { srcs: ["third_party/sherpa/x86_64/libsherpa-onnx-jni.so"] },
+    },
+    shared_libs: ["libandroid", "liblog"],
+    stl: "none",
+    strip: { none: true },
+    licenses: ["ArkVoiceRuntimeLicense"],
+    visibility: ["//visibility:private"],
+}

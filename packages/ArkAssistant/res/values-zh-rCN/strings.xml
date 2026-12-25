@@ -159,4 +159,6 @@
     <string name="ime_voice_cancelled">已取消听写</string>
     <string name="microphone_permission">麦克风权限</string>
     <string name="power_menu_hold_hint">继续长按电源键 5 秒，打开电源菜单</string>
+    <string name="voice_read_aloud">朗读回复</string>
+    <string name="voice_playback_failed">本地语音朗读失败</string>
 </resources>

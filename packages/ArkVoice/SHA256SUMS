@@ -1,0 +1,9 @@
+f50069b580d2584fb58b66f37c796adc690d46b239de7720da0d5c9588f2ca1f  third_party/sherpa/classes.jar
+d83fd6d75e84f2171aaca155de3b79f659e9f21165a40039d006025654f22364  third_party/sherpa/libsherpa-onnx-jni.so
+2e3b5ec371f8899ee6acd829fd753ba45772df57a91bdf37cde3136354e7db7d  models/stt/decoder-epoch-99-avg-1.onnx
+8fa764187a261844f859d7143ebaa563af5d10adfece4c18a8f414c88cba2a9b  models/stt/encoder-epoch-99-avg-1.int8.onnx
+1ed689c5ed19dbaa725d9d191bb4822b5f4855a39e1ffd28cbc1f340d25b2ee0  models/stt/joiner-epoch-99-avg-1.int8.onnx
+a8e0e4ec53810e433789b54a5c0134a7eaa2ffca595a6334d54c00da858841d3  models/stt/tokens.txt
+99db0bc8fd0c5033d249fe922db16768b71b4a6b26cfd93d206fbf66c76efb5f  models/tts/model.onnx
+e64a5a581d8c2a350d848f51c3121657cd83aa07ed6109172177345874a7244c  models/tts/voices.bin
+9a2a27cc8862f0392a8ea4eeaf794e1bf29a520f83e8aa9758e3e217922ab442  third_party/sherpa/x86_64/libsherpa-onnx-jni.so

@@ -456,6 +456,9 @@ private fun Composer(host: AssistantOverlay) {
 @Composable
 private fun ConversationPanel(host: AssistantOverlay) {
     val context = LocalContext.current
+    val speech = remember(context) { SpeechOutput(context.applicationContext) }
+    DisposableEffect(speech) { onDispose { speech.close() } }
+    LaunchedEffect(host.voice.state.active) { if (host.voice.state.active) speech.stop() }
     val messages = TaskState.messages
     val task = TaskState.current
     val initialCount = remember { messages.size }
@@ -474,6 +477,19 @@ private fun ConversationPanel(host: AssistantOverlay) {
                         } else {
                             Text(message.text, style = MaterialTheme.typography.bodyLarge)
                             Row {
+                                if (speech.available) {
+                                    val reading = speech.reading == index
+                                    ToolIcon(
+                                        if (reading) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                        if (reading) R.string.stop else R.string.voice_read_aloud,
+                                    ) {
+                                        if (reading) speech.stop()
+                                        else {
+                                            host.voice.cancel()
+                                            speech.read(index, message.text)
+                                        }
+                                    }
+                                }
                                 ToolIcon(Icons.Rounded.ContentCopy, R.string.copy) { context.getSystemService(ClipboardManager::class.java)
                                     .setPrimaryClip(ClipData.newPlainText("ArkAI", message.text)) }
                                 ToolIcon(Icons.Rounded.Share, R.string.share) {

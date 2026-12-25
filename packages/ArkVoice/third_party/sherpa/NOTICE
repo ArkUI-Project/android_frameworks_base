@@ -1,0 +1,6 @@
+sherpa-onnx 1.12.40 static ONNX Runtime Android AAR, 64-bit JNI variants only.
+AAR SHA-256 f6c225258b8528ab7537ff92fbb452df4c68d31632c19f45c8ddb9b56eea238d
+https://huggingface.co/csukuangfj2/sherpa-onnx-libs/blob/fcb0e9fff1f84c389c96bf52352841e596e99937/android/aar/1.12.40/sherpa-onnx-static-link-onnxruntime-1.12.40.aar
+Corresponding projects: https://github.com/k2-fsa/sherpa-onnx/tree/v1.12.40
+https://github.com/microsoft/onnxruntime
+https://github.com/espeak-ng/espeak-ng

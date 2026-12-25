@@ -1,0 +1,6 @@
+Kokoro v1.1-zh converted by sherpa-onnx, Apache-2.0.
+https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh
+https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_1.tar.bz2
+Archive SHA-256 b78e1ac42b852e839cceaafbe88f66806bf5860992d1d7b9a3f2ad1198427aed
+The archive also includes eSpeak NG phonemizer data. See LICENSE.espeak.
+ArkUI removes one Chinese lexicon entry with the placeholder ❓, which is outside the model token table.

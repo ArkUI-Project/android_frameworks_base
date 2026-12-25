@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 The ArkUI Project; SPDX-License-Identifier: Apache-2.0 */
 package org.arkui.assistant
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.media.AudioFormat
@@ -50,16 +51,23 @@ internal class SpeechInput(private val context: Context, private val onText: (St
         this.hold = hold
         val token = generation
         val config = ConfigStore(context).read()
+        val local = ComponentName(ARK_VOICE_PACKAGE, "$ARK_VOICE_PACKAGE.ArkSpeechRecognitionService")
+        val localAvailable = context.packageManager.queryIntentServices(
+            Intent("android.speech.RecognitionService").setPackage(ARK_VOICE_PACKAGE), 0,
+        ).any { it.serviceInfo.name == local.className }
         if (config.speechEndpoint.isNotBlank()) {
             if (!config.speechValid()) { fail(token, context.getString(R.string.voice_configure)); return }
             state = VoiceSnapshot(active = true)
             worker.submit { recordAndTranscribe(config, token) }
-        } else if (SpeechRecognizer.isRecognitionAvailable(context)) {
+        } else if (localAvailable || SpeechRecognizer.isRecognitionAvailable(context)) {
             state = VoiceSnapshot(active = true)
             val session = try {
-                if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
-                    SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-                else SpeechRecognizer.createSpeechRecognizer(context)
+                when {
+                    localAvailable -> SpeechRecognizer.createSpeechRecognizer(context, local)
+                    SpeechRecognizer.isOnDeviceRecognitionAvailable(context) ->
+                        SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                    else -> SpeechRecognizer.createSpeechRecognizer(context)
+                }
             } catch (e: RuntimeException) {
                 fail(token, context.getString(R.string.voice_failed))
                 return
@@ -82,7 +90,9 @@ internal class SpeechInput(private val context: Context, private val onText: (St
             })
             runCatching { session.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE,
+                    if (localAvailable && Locale.getDefault().language !in listOf("zh", "en"))
+                        "zh-CN" else Locale.getDefault().toLanguageTag())
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (hold) 30000L else 1400L)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)) }
