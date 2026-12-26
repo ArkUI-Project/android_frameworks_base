@@ -132,7 +132,8 @@ public final class LineageTraceHider {
                 || key.startsWith("ro.cm.")
                 || key.startsWith("persist.lineage.")
                 || key.startsWith("lineage.")
-                || key.startsWith("init.svc.lineage");
+                || key.startsWith("init.svc.lineage")
+                || key.startsWith("sys.lineage");
     }
 
     /** Returns true if this standard Android property value should have Lineage markers scrubbed. */
@@ -233,7 +234,10 @@ public final class LineageTraceHider {
                 || packageName.startsWith("com.cyanogenmod.")
                 || packageName.startsWith("org.lineageos.overlay.")
                 || packageName.startsWith("org.lineageos.settings.")
-                || packageName.startsWith("org.lineageos.platform")) {
+                || packageName.startsWith("org.lineageos.platform")
+                || (packageName.startsWith("org.lineageos.")
+                        && (packageName.contains(".overlay.")
+                                || packageName.endsWith(".frameworksbaseoverlay")))) {
             return true;
         }
         switch (packageName) {
@@ -247,6 +251,9 @@ public final class LineageTraceHider {
             case "org.lineageos.flipflap":
             case "org.lineageos.euicc":
             case "org.lineageos.tvcustomizer":
+            case "android.overlay.lineage":
+            case "org.lineageos.settingsconfig":
+            case "org.lineageos.qtitelephony.compat":
                 return true;
             default:
                 return false;
