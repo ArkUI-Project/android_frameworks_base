@@ -11,7 +11,7 @@ android_app {
     defaults: ["platform_app_defaults"],
     srcs: ["src/**/*.kt"],
     platform_apis: true,
-    aaptflags: ["--version-code", "44", "--version-name", "17.0.7"],
+    aaptflags: ["--version-code", "45", "--version-name", "17.0.8"],
     certificate: "platform",
     system_ext_specific: true,
     static_libs: [

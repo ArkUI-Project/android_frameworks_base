@@ -21,6 +21,12 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -219,17 +225,37 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.close))
                 }
-                Text(if (page == "persona") PersonaText.of(activity, "Personality", "人格")
-                    else if (page == "memory") MemoryText.of(activity, "Memory", "记忆")
-                    else if (page == "capabilities") CapabilityText.of(activity, "App data", "应用数据") else
-                    stringResource(when (page) { "apps" -> R.string.blocked_apps; "speech" -> R.string.voice_input;
-                        "providers" -> R.string.manage_providers; else -> R.string.settings }),
-                    Modifier.weight(1f).padding(start = SettingsSpace.small1), style = MaterialTheme.typography.titleLarge)
+                AnimatedContent(
+                    targetState = page,
+                    transitionSpec = {
+                        fadeIn(AssistantMotion.defaultEffectsSpec()) togetherWith fadeOut(AssistantMotion.fastEffectsSpec())
+                    },
+                    modifier = Modifier.weight(1f).padding(start = SettingsSpace.small1),
+                    label = "settings title",
+                ) { current ->
+                    Text(if (current == "persona") PersonaText.of(activity, "Personality", "人格")
+                        else if (current == "memory") MemoryText.of(activity, "Memory", "记忆")
+                        else if (current == "capabilities") CapabilityText.of(activity, "Interface management", "接口管理") else
+                        stringResource(when (current) { "apps" -> R.string.blocked_apps; "speech" -> R.string.voice_input;
+                            "providers" -> R.string.manage_providers; else -> R.string.settings }),
+                        style = MaterialTheme.typography.titleLarge)
+                }
             }
         }
     ) { padding ->
-        key(page) {
-            val selected = page
+        AnimatedContent(
+            targetState = page,
+            transitionSpec = {
+                // Deeper pages enter from the right; returning to the root slides back from the left.
+                val forward = targetState != rootPage
+                val dir = if (forward) 1 else -1
+                (slideInHorizontally(AssistantMotion.defaultSpatialSpec()) { w -> dir * w / 3 } +
+                    fadeIn(AssistantMotion.defaultEffectsSpec())) togetherWith
+                    (slideOutHorizontally(AssistantMotion.fastSpatialSpec()) { w -> -dir * w / 6 } +
+                        fadeOut(AssistantMotion.fastEffectsSpec()))
+            },
+            label = "settings page",
+        ) { selected ->
             if (selected == "apps") BlockedAppsScreen(activity, blocked, padding) { apps ->
                 blocked = apps; store.setBlockedApps(apps)
                 if (TaskState.current.running) activity.stopService(Intent(activity, AssistantService::class.java))
@@ -284,11 +310,9 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                     Category(MemoryText.of(activity, "Memory", "记忆")) {
                         LabeledCell(MemoryText.of(activity, "Long-term memory", "长期记忆"), MemoryText.summary(activity, memory)) { page = "memory" }
                     }
-                    Category(CapabilityText.of(activity, "App data", "应用数据")) {
-                        LabeledCell(CapabilityText.of(activity, "Notes (Ark笔记)", "笔记（Ark笔记）"),
-                            CapabilityText.summary(activity, capabilities, notesAvailable)) { page = "capabilities" }
-                        LabeledCell(CapabilityText.of(activity, "Clock (alarms · timers · stopwatch)", "时钟（闹钟 · 计时器 · 秒表）"),
-                            CapabilityText.clockSummary(activity, capabilities, clockAvailable)) { page = "capabilities" }
+                    Category(CapabilityText.of(activity, "Interface management", "接口管理")) {
+                        LabeledCell(CapabilityText.of(activity, "Notes & Clock", "笔记与时钟"),
+                            CapabilityText.overview(activity, capabilities, notesAvailable, clockAvailable)) { page = "capabilities" }
                     }
                     Category(stringResource(R.string.invoke_methods)) {
                         shortcutTitles.forEach { (entry, title) ->

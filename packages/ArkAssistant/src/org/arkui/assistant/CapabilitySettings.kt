@@ -48,6 +48,28 @@ internal object CapabilityText {
         else "Control: ${active.joinToString(" · ")}"
     }
 
+    /** One-line status for the consolidated "Interface management" settings entry. */
+    fun overview(context: Context, settings: CapabilitySettings, notesAvailable: Boolean, clockAvailable: Boolean): String {
+        val notes = when {
+            !notesAvailable -> of(context, "Notes unavailable", "笔记不可用")
+            settings.notesRead && settings.notesWrite -> of(context, "Notes read/write (confirm)", "笔记 可读 · 写入需确认")
+            settings.notesRead -> of(context, "Notes read-only", "笔记 仅读取")
+            settings.notesWrite -> of(context, "Notes write-only (confirm)", "笔记 仅写入（需确认）")
+            else -> of(context, "Notes off", "笔记已关闭")
+        }
+        val clockActive = listOfNotNull(
+            if (settings.clockAlarms) of(context, "alarms", "闹钟") else null,
+            if (settings.clockTimers) of(context, "timers", "计时器") else null,
+            if (settings.clockStopwatch) of(context, "stopwatch", "秒表") else null,
+        )
+        val clock = when {
+            !clockAvailable -> of(context, "Clock unavailable", "时钟不可用")
+            clockActive.isEmpty() -> of(context, "Clock off", "时钟已关闭")
+            else -> of(context, "Clock ", "时钟 ") + clockActive.joinToString("/")
+        }
+        return "$notes · $clock"
+    }
+
     fun toolTitle(context: Context, name: String): String? = when (name) {
         "notes_search" -> of(context, "Searching notes", "搜索笔记")
         "notes_recent" -> of(context, "Listing recent notes", "查看最近笔记")
