@@ -95,9 +95,13 @@ class AssistantService : Service() {
     private var snapshot = TaskSnapshot()
     private lateinit var overlay: AssistantOverlay
     /** Bound per task on first notes tool call; closed in runTask's finally. */
-    @Volatile private var capabilityClient: CapabilityClient? = null
+    @Volatile private var notesClient: CapabilityClient? = null
+    /** Bound per task on first clock tool call; closed in runTask's finally. */
+    @Volatile private var clockClient: CapabilityClient? = null
     /** True after request_confirmation was approved; consumed by the next note write. */
     @Volatile private var notesWriteApproved = false
+    /** True after request_confirmation was approved; consumed by the next alarm deletion. */
+    @Volatile private var alarmDeleteApproved = false
     private var voicePermissionRequest: String? = null
     private val cancelVoiceOnScreenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -215,6 +219,7 @@ class AssistantService : Service() {
                 supplements.clear()
                 cancelled = false; paused = false; changingDisplay = false; operating = false
                 notesWriteApproved = false
+                alarmDeleteApproved = false
                 val token = ++generation
                 val background = !noteSummary && intent.getBooleanExtra("background", false)
                 overlay.background = background
@@ -337,6 +342,7 @@ class AssistantService : Service() {
                 val memoryData = memoryStore?.read()
                 val capabilitySettings = if (noteSummary) CapabilitySettings() else CapabilityStore(this).read()
                 val notesUsable = !noteSummary && CapabilityHub.notesUsable(this, capabilitySettings)
+                val clockUsable = !noteSummary && CapabilityHub.clockUsable(this, capabilitySettings)
                 val composed: String
                 val tools: JSONArray?
                 if (noteSummary || memoryData == null) {
@@ -351,10 +357,10 @@ class AssistantService : Service() {
                         val appContext = applicationContext
                         MemoryWorker.submit { MemoryEngine.touchUsed(MemoryStore(appContext), usedIds) }
                     }
-                    val toolsBlock = ToolRegistry.promptBlock(memoryData.settings.enabled, capabilitySettings, notesUsable)
+                    val toolsBlock = ToolRegistry.promptBlock(memoryData.settings.enabled, capabilitySettings, notesUsable, clockUsable)
                     composed = PromptComposer.compose(localeTag, config.control, config.steps, system.background, persona,
                         rendered.text, toolsBlock, style)
-                    tools = ToolRegistry.tools(config.control, memoryData.settings.enabled, capabilitySettings, notesUsable)
+                    tools = ToolRegistry.tools(config.control, memoryData.settings.enabled, capabilitySettings, notesUsable, clockUsable)
                 }
                 if (Log.isLoggable(PROMPT_TAG, Log.DEBUG)) Log.d(PROMPT_TAG, composed)
                 messages.getJSONObject(0).put("content", composed)
@@ -423,7 +429,9 @@ class AssistantService : Service() {
                 finishTask(token, R.string.failed, detail)
             }
         } finally {
-            capabilityClient?.close(); capabilityClient = null; notesWriteApproved = false
+            notesClient?.close(); notesClient = null
+            clockClient?.close(); clockClient = null
+            notesWriteApproved = false; alarmDeleteApproved = false
             system.close()
             if (bridge === system) bridge = null
             if (client === ai) client = null
@@ -464,6 +472,7 @@ class AssistantService : Service() {
                     denyAction(token)
                 }
                 notesWriteApproved = true
+                alarmDeleteApproved = true
                 return "The user approved the stated task. Capture the current screen before acting."
             }
             "remember" -> {
@@ -478,6 +487,8 @@ class AssistantService : Service() {
             }
             "notes_search", "notes_recent", "notes_read", "notes_create", "notes_append", "notes_rename" ->
                 return runNotesTool(name, args)
+            "alarm_set", "alarm_list", "alarm_delete", "timer_set", "timer_list", "timer_cancel", "stopwatch" ->
+                return runClockTool(name, args)
         }
         require(config.control) { "Phone operations are disabled" }
         require(name in setOf("tap", "long_press", "swipe", "type_text", "key", "open_app", "open_url")) { "Unsupported tool" }
@@ -545,15 +556,48 @@ class AssistantService : Service() {
         }
         // One approval authorises one write attempt; a retry needs a new confirmation.
         if (writeTool) notesWriteApproved = false
-        val client = capabilityClient ?: CapabilityClient(this).also { capabilityClient = it }
+        val client = notesClient ?: CapabilityClient(this, CapabilityProviders.NOTES).also { notesClient = it }
         return when (val result = client.call(name, args)) {
             is CapabilityResult.Ok -> result.json
             is CapabilityResult.Error -> {
                 if (result.message.contains("unavailable", ignoreCase = true)) {
                     client.close()
-                    if (capabilityClient === client) capabilityClient = null
+                    if (notesClient === client) notesClient = null
                 }
                 "Ark笔记 error: " + result.message
+            }
+        }
+    }
+
+    /** Runs one alarm/timer/stopwatch tool through the signature-protected Clock provider. */
+    private fun runClockTool(name: String, args: JSONObject): String {
+        val settings = CapabilityStore(this).read()
+        val enabled = when {
+            name in ToolRegistry.ALARM_TOOLS -> settings.clockAlarms
+            name in ToolRegistry.TIMER_TOOLS -> settings.clockTimers
+            name in ToolRegistry.STOPWATCH_TOOLS -> settings.clockStopwatch
+            else -> false
+        }
+        if (!enabled) return "That Clock capability is turned off in ArkAI settings."
+        if (!CapabilityHub.clockAvailable(this)) {
+            return "The Clock app is unavailable or its installed version does not support ArkAI control."
+        }
+        if (name == "alarm_delete") {
+            if (!alarmDeleteApproved) {
+                return "Not deleted: call request_confirmation with the exact alarm (time and label) and wait for the user's approval first."
+            }
+            // One approval authorises one deletion; a retry needs a new confirmation.
+            alarmDeleteApproved = false
+        }
+        val client = clockClient ?: CapabilityClient(this, CapabilityProviders.CLOCK).also { clockClient = it }
+        return when (val result = client.call(name, args)) {
+            is CapabilityResult.Ok -> result.json
+            is CapabilityResult.Error -> {
+                if (result.message.contains("unavailable", ignoreCase = true)) {
+                    client.close()
+                    if (clockClient === client) clockClient = null
+                }
+                "Clock error: " + result.message
             }
         }
     }

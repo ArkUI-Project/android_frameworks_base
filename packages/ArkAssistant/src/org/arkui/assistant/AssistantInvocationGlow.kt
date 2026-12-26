@@ -19,6 +19,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.view.animation.LinearInterpolator
+import androidx.compose.ui.graphics.toArgb
 
 internal enum class AssistantInvocationEffect { EDGE, SCREEN, POWER }
 
@@ -34,7 +35,10 @@ internal object AssistantGlowPalette {
 internal class AssistantWakeWindow(private val service: Context, displayContext: Context) {
     private val context = displayContext.createWindowContext(LayoutParams.TYPE_SECURE_SYSTEM_OVERLAY, null)
     private val manager = context.getSystemService(WindowManager::class.java)
-    private val glow = AssistantInvocationGlow(context, ::stop)
+    private val glow = AssistantInvocationGlow(context, ::stop).apply {
+        val palette = themeGlowPalette(displayContext)
+        setPalette(palette.primary.toArgb(), palette.secondary.toArgb(), palette.tertiary.toArgb())
+    }
     private var added = false
     private val params = LayoutParams(
         LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT,
@@ -83,6 +87,10 @@ internal class AssistantWakeWindow(private val service: Context, displayContext:
     }
 
     fun setVoiceReveal(value: Float) = glow.setVoiceReveal(value)
+
+    /** Follow the system theme palette, matching the drawer wake glow. */
+    fun setPalette(primary: Int, secondary: Int, tertiary: Int) =
+        glow.setPalette(primary, secondary, tertiary)
 }
 
 private class AssistantInvocationGlow(context: Context, private val onFinished: () -> Unit) : View(context) {
@@ -93,6 +101,9 @@ private class AssistantInvocationGlow(context: Context, private val onFinished: 
     private var voiceReveal = 0f
     private var pending: AssistantInvocationEffect? = null
     private var animator: ValueAnimator? = null
+    private var primaryColor = AssistantGlowPalette.Blue
+    private var secondaryColor = AssistantGlowPalette.Cyan
+    private var tertiaryColor = AssistantGlowPalette.Violet
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -100,9 +111,20 @@ private class AssistantInvocationGlow(context: Context, private val onFinished: 
         shader.setFloatUniform("widthScale", WIDTH_SCALE)
         shader.setFloatUniform("corners", 0f, 0f, 0f, 0f)
         shader.setFloatUniform("voiceReveal", 0f)
-        shader.setColorUniform("blue", AssistantGlowPalette.Blue)
-        shader.setColorUniform("cyan", AssistantGlowPalette.Cyan)
-        shader.setColorUniform("violet", AssistantGlowPalette.Violet)
+        shader.setColorUniform("blue", primaryColor)
+        shader.setColorUniform("cyan", secondaryColor)
+        shader.setColorUniform("violet", tertiaryColor)
+    }
+
+    fun setPalette(primary: Int, secondary: Int, tertiary: Int) {
+        if (primaryColor == primary && secondaryColor == secondary && tertiaryColor == tertiary) return
+        primaryColor = primary
+        secondaryColor = secondary
+        tertiaryColor = tertiary
+        shader.setColorUniform("blue", primary)
+        shader.setColorUniform("cyan", secondary)
+        shader.setColorUniform("violet", tertiary)
+        if (animator != null) invalidate()
     }
 
     fun play(effect: AssistantInvocationEffect) {

@@ -62,8 +62,8 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
     private var powerMenuComposition: ComposeView? = null
     private var powerMenuDeadline by mutableLongStateOf(0L)
     private var backdrop: AssistantBackdropView? = null
-    private var invocationGlow: AssistantDrawerGlow? = null
     private var wakeWindow: AssistantWakeWindow? = null
+    private var glowPalette: GlowPalette? = null
     private var imeInputEnabled = false
     private var passthrough = false
     private val store = ConfigStore(service)
@@ -167,10 +167,6 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
                         MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
                         MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY),
                     )
-                    invocationGlow?.measure(
-                        MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY),
-                    )
                     powerMenuComposition?.measure(
                         widthSpec,
                         MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.AT_MOST),
@@ -198,9 +194,6 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
             val blur = AssistantBackdropView(context, blurController)
             backdrop = blur
             frame.addView(blur, FrameLayout.LayoutParams(-1, -1))
-            val glow = AssistantDrawerGlow(context)
-            invocationGlow = glow
-            frame.addView(glow, FrameLayout.LayoutParams(-1, -1))
             val compose = ComposeView(context).apply {
                 setContent {
                     AssistantTheme {
@@ -264,12 +257,11 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         visible = true
         effect?.let {
             stopInvocationGlow()
-            if (store.useDrawerWakeGlow()) {
-                invocationGlow?.play(it)
-                return@let
-            }
             try {
-                val window = wakeWindow ?: AssistantWakeWindow(service, context).also { wakeWindow = it }
+                val window = wakeWindow ?: AssistantWakeWindow(service, context).also { created ->
+                    wakeWindow = created
+                    glowPalette?.let { created.setPalette(it.primary.toArgb(), it.secondary.toArgb(), it.tertiary.toArgb()) }
+                }
                 window.play(it)
             } catch (failure: RuntimeException) {
                 android.util.Log.w("ArkAI", "Wake perimeter unavailable", failure)
@@ -285,7 +277,6 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         root?.let { manager.removeViewImmediate(it) }; root = null
         backdrop = null
         wakeWindow = null
-        invocationGlow = null
         registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         service.overlayHidden()
@@ -309,7 +300,6 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
 
     fun stopInvocationGlow() {
         wakeWindow?.stop()
-        invocationGlow?.stop()
     }
 
     fun setBackdrop(
@@ -321,9 +311,9 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         palette: GlowPalette,
     ) {
         blurController.configureBackdrop(voice, ambientStrength, color, bottomInset)
+        glowPalette = palette
         wakeWindow?.setVoiceReveal(voiceReveal)
-        invocationGlow?.setPresentation(bottomInset, voiceReveal)
-        invocationGlow?.setPalette(palette.primary.toArgb(), palette.secondary.toArgb(), palette.tertiary.toArgb())
+        wakeWindow?.setPalette(palette.primary.toArgb(), palette.secondary.toArgb(), palette.tertiary.toArgb())
     }
 
     fun setImeInputEnabled(value: Boolean) {
@@ -430,7 +420,6 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         root?.let { manager.removeViewImmediate(it) }; root = null
         backdrop = null
         wakeWindow = null
-        invocationGlow = null
         registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
     }
 }

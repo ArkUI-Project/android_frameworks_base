@@ -186,6 +186,4 @@
     <string name="meeting_cloud_not_allowed">Online correction has not been authorized for this provider.</string>
     <string name="meeting_cloud_failure">Online correction did not return a valid result. The original transcript was kept.</string>
     <string name="confirm_local_action">Allow this device action? %1$s\n%2$s</string>
-    <string name="invoke_drawer_glow">Drawer wake glow</string>
-    <string name="invoke_drawer_glow_summary">Use the original drawer lighting for ArkAI wake animations.</string>
 </resources>

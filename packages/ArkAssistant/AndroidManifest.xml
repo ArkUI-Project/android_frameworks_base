@@ -30,6 +30,8 @@
         <package android:name="org.arkui.voice" />
         <!-- Needed to discover and bind the Ark笔记 app-data capability service. -->
         <package android:name="com.markleaf.notes" />
+        <!-- Needed to discover and bind the Clock app capability service. -->
+        <package android:name="com.android.deskclock" />
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent><action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" /></intent>

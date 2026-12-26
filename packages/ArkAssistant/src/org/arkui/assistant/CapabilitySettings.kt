@@ -36,6 +36,18 @@ internal object CapabilityText {
         }
     }
 
+    fun clockSummary(context: Context, settings: CapabilitySettings, available: Boolean): String {
+        if (!available) return of(context, "Clock unavailable", "时钟 不可用")
+        val active = listOfNotNull(
+            if (settings.clockAlarms) of(context, "alarms", "闹钟") else null,
+            if (settings.clockTimers) of(context, "timers", "计时器") else null,
+            if (settings.clockStopwatch) of(context, "stopwatch", "秒表") else null,
+        )
+        if (active.isEmpty()) return of(context, "Off", "已关闭")
+        return if (PersonaText.isZh(context)) "可控制：${active.joinToString(" · ")}"
+        else "Control: ${active.joinToString(" · ")}"
+    }
+
     fun toolTitle(context: Context, name: String): String? = when (name) {
         "notes_search" -> of(context, "Searching notes", "搜索笔记")
         "notes_recent" -> of(context, "Listing recent notes", "查看最近笔记")
@@ -43,16 +55,24 @@ internal object CapabilityText {
         "notes_create" -> of(context, "Creating a note", "新建笔记")
         "notes_append" -> of(context, "Appending to a note", "追加笔记")
         "notes_rename" -> of(context, "Renaming a note", "重命名笔记")
+        "alarm_set" -> of(context, "Setting an alarm", "设置闹钟")
+        "alarm_list" -> of(context, "Checking alarms", "查看闹钟")
+        "alarm_delete" -> of(context, "Deleting an alarm", "删除闹钟")
+        "timer_set" -> of(context, "Starting a timer", "设置计时器")
+        "timer_list" -> of(context, "Checking timers", "查看计时器")
+        "timer_cancel" -> of(context, "Cancelling a timer", "取消计时器")
+        "stopwatch" -> of(context, "Controlling the stopwatch", "控制秒表")
         else -> null
     }
 }
 
-/** Sub-page of ArkAI settings: which app data ArkAI may read or write on the user's behalf. */
+/** Sub-page of ArkAI settings: which app data and clock features ArkAI may control on the user's behalf. */
 @Composable
 internal fun CapabilityScreen(
     padding: PaddingValues,
     settings: CapabilitySettings,
     available: Boolean,
+    clockAvailable: Boolean,
     onSave: (CapabilitySettings) -> Unit,
 ) {
     val context = LocalContext.current
@@ -84,7 +104,42 @@ internal fun CapabilityScreen(
                 override val onCheckedChange: (Boolean) -> Unit = { onSave(settings.copy(notesWrite = it)) }
             })
         }
-        Footer(t("Data is read on this device through a local interface protected by a signature permission. Note text returned to ArkAI is treated as untrusted data and is sent to your configured AI provider only as part of the task you asked for. Turning these switches off removes the tools from ArkAI; nothing is read or written.",
-            "数据通过受签名权限保护的本地接口在本机读取。返回给 ArkAI 的笔记文本按不可信数据处理，只会作为你所请求任务的一部分发送给你配置的 AI 服务商。关闭开关后 ArkAI 不再提供这些工具，也不会读取或写入任何内容。"))
+        Category(t("Clock (alarms, timers, stopwatch)", "时钟（闹钟、计时器、秒表）")) {
+            if (!clockAvailable) {
+                Text(t("The Clock app was not found, or the installed version does not support ArkAI control (signature check failed). Update the Clock app to use these tools.",
+                        "未检测到时钟应用，或已安装版本不支持 ArkAI 控制（签名校验未通过）。更新时钟应用后即可使用这些工具。"),
+                    Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val alarmTitle = t("Let ArkAI set, list and delete alarms", "允许 ArkAI 设置、查看和删除闹钟")
+            val alarmSummary = t("Create alarms with 24-hour local time, an optional label and repeat weekdays. Alarms appear in the Clock app like ones you set by hand; deleting an alarm needs your confirmation.",
+                "按 24 小时本地时间、可选标签与重复星期创建闹钟，效果与手动在时钟应用中设置相同；删除闹钟前需要你确认。")
+            SwitchPreference(object : SwitchPreferenceModel {
+                override val title = alarmTitle
+                override val summary = { alarmSummary }
+                override val checked = { settings.clockAlarms }
+                override val onCheckedChange: (Boolean) -> Unit = { onSave(settings.copy(clockAlarms = it)) }
+            })
+            val timerTitle = t("Let ArkAI set and cancel timers", "允许 ArkAI 设置和取消计时器")
+            val timerSummary = t("Start countdown timers (1 second to 24 hours), check the remaining time and cancel them.",
+                "启动倒计时（1 秒至 24 小时）、查看剩余时间并取消计时器。")
+            SwitchPreference(object : SwitchPreferenceModel {
+                override val title = timerTitle
+                override val summary = { timerSummary }
+                override val checked = { settings.clockTimers }
+                override val onCheckedChange: (Boolean) -> Unit = { onSave(settings.copy(clockTimers = it)) }
+            })
+            val stopwatchTitle = t("Let ArkAI control the stopwatch", "允许 ArkAI 控制秒表")
+            val stopwatchSummary = t("Start, pause, reset, record laps and read the elapsed time of the Clock app stopwatch.",
+                "在时钟应用的秒表上开始、暂停、重置、计次并读取已用时间。")
+            SwitchPreference(object : SwitchPreferenceModel {
+                override val title = stopwatchTitle
+                override val summary = { stopwatchSummary }
+                override val checked = { settings.clockStopwatch }
+                override val onCheckedChange: (Boolean) -> Unit = { onSave(settings.copy(clockStopwatch = it)) }
+            })
+        }
+        Footer(t("Data is read or changed on this device through local interfaces protected by a signature permission. Note text and clock results returned to ArkAI are treated as untrusted data and are sent to your configured AI provider only as part of the task you asked for. Turning these switches off removes the tools from ArkAI; nothing is read or changed.",
+            "数据通过受签名权限保护的本地接口在本机读取或修改。返回给 ArkAI 的笔记文本与时钟结果按不可信数据处理，只会作为你所请求任务的一部分发送给你配置的 AI 服务商。关闭开关后 ArkAI 不再提供这些工具，也不会读取或修改任何内容。"))
     }
 }

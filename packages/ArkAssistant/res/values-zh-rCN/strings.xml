@@ -186,6 +186,4 @@
     <string name="meeting_cloud_not_allowed">尚未授权此服务商联机纠正会议转写。</string>
     <string name="meeting_cloud_failure">联机纠错未返回有效结果，已保留原始转写。</string>
     <string name="confirm_local_action">允许执行这一步设备操作吗？%1$s\n%2$s</string>
-    <string name="invoke_drawer_glow">使用抽屉唤醒光效</string>
-    <string name="invoke_drawer_glow_summary">使用主线的光效样式，普通唤醒时从底部显示极光。</string>
 </resources>

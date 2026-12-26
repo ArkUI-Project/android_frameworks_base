@@ -3,6 +3,7 @@
 package org.arkui.assistant
 
 import android.content.Context
+import android.content.res.Configuration
 import android.database.ContentObserver
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
@@ -97,16 +98,23 @@ internal fun harmonizeGlowColor(color: Color, minSaturation: Float = 0.68f, minV
 
 internal data class GlowPalette(val primary: Color, val secondary: Color, val tertiary: Color)
 
+/** Same palette as [rememberGlowPalette], resolved from the dynamic system colors without Compose. */
+internal fun themeGlowPalette(context: Context): GlowPalette {
+    val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+    val scheme = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    return GlowPalette(
+        primary = harmonizeGlowColor(scheme.primary, minSaturation = 0.76f, minValue = 0.96f),
+        secondary = harmonizeGlowColor(scheme.tertiary, minSaturation = 0.72f, minValue = 0.98f),
+        tertiary = harmonizeGlowColor(scheme.secondary, minSaturation = 0.60f, minValue = 0.92f),
+    )
+}
+
 @Composable
 internal fun rememberGlowPalette(): GlowPalette {
-    val scheme = MaterialTheme.colorScheme
-    return remember(scheme.primary, scheme.tertiary, scheme.secondary) {
-        GlowPalette(
-            primary = harmonizeGlowColor(scheme.primary, minSaturation = 0.76f, minValue = 0.96f),
-            secondary = harmonizeGlowColor(scheme.tertiary, minSaturation = 0.72f, minValue = 0.98f),
-            tertiary = harmonizeGlowColor(scheme.secondary, minSaturation = 0.60f, minValue = 0.92f),
-        )
-    }
+    val context = LocalContext.current
+    val dark = isSystemInDarkTheme()
+    return remember(context, dark) { themeGlowPalette(context) }
 }
 
 internal fun ColorScheme.frostedContainerColor(

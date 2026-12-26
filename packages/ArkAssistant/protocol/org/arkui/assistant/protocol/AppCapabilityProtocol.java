@@ -29,11 +29,17 @@ public final class AppCapabilityProtocol {
     public static final String KEY_RETRYABLE = "retryable";
 
     public static final String CAPABILITY_NOTES = "notes";
+    public static final String CAPABILITY_CLOCK = "clock";
 
     /** Markleaf (Ark笔记) provider. Only the platform-signed release package is accepted. */
     public static final String NOTES_PACKAGE = "com.markleaf.notes";
     public static final String NOTES_SERVICE = "com.markleaf.notes.capability.NotesApiService";
     public static final String NOTES_ACTION = "com.markleaf.notes.action.NOTES_API";
+
+    /** Clock (DeskClock) provider: structured alarm, timer and stopwatch control. */
+    public static final String CLOCK_PACKAGE = "com.android.deskclock";
+    public static final String CLOCK_SERVICE = "com.android.deskclock.capability.ClockApiService";
+    public static final String CLOCK_ACTION = "org.arkui.assistant.action.CLOCK_API";
 
     /** Limits enforced by both sides. */
     public static final int MAX_ARGS_CHARS = 8192;

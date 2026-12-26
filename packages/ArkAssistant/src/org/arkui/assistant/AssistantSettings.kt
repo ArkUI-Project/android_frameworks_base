@@ -122,7 +122,6 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
     val store = remember { ConfigStore(activity) }
     var config by remember { mutableStateOf(store.read()) }
     var enabled by remember { mutableStateOf(store.enabled) }
-    var useDrawerGlow by remember { mutableStateOf(store.useDrawerWakeGlow()) }
     val rootPage = if (speechOnly) "speech" else "main"
     var page by remember { mutableStateOf(rootPage) }
     var editing by remember { mutableStateOf("") }
@@ -135,6 +134,7 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
     var memory by remember { mutableStateOf(MemoryStore(activity).read()) }
     var capabilities by remember { mutableStateOf(CapabilityStore(activity).read()) }
     val notesAvailable = remember { CapabilityHub.notesAvailable(activity) }
+    val clockAvailable = remember { CapabilityHub.clockAvailable(activity) }
     var privacyDialog by remember { mutableStateOf(false) }
     var meetingConsentDialog by remember { mutableStateOf(false) }
     var speechConsentRequest by remember { mutableStateOf<AssistantConfig?>(null) }
@@ -239,7 +239,7 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
             } else if (selected == "memory") MemoryScreen(padding, memory) { next ->
                 runCatching { memory = MemoryStore(activity).write(next) }
                     .onFailure { Toast.makeText(activity, R.string.save_failed, Toast.LENGTH_LONG).show() }
-            } else if (selected == "capabilities") CapabilityScreen(padding, capabilities, notesAvailable) { next ->
+            } else if (selected == "capabilities") CapabilityScreen(padding, capabilities, notesAvailable, clockAvailable) { next ->
                 runCatching { capabilities = next; CapabilityStore(activity).write(next) }
                     .onFailure { Toast.makeText(activity, R.string.save_failed, Toast.LENGTH_LONG).show() }
             } else key(selected) { Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).imePadding()
@@ -287,17 +287,10 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                     Category(CapabilityText.of(activity, "App data", "应用数据")) {
                         LabeledCell(CapabilityText.of(activity, "Notes (Ark笔记)", "笔记（Ark笔记）"),
                             CapabilityText.summary(activity, capabilities, notesAvailable)) { page = "capabilities" }
+                        LabeledCell(CapabilityText.of(activity, "Clock (alarms · timers · stopwatch)", "时钟（闹钟 · 计时器 · 秒表）"),
+                            CapabilityText.clockSummary(activity, capabilities, clockAvailable)) { page = "capabilities" }
                     }
                     Category(stringResource(R.string.invoke_methods)) {
-                        SwitchPreference(object : SwitchPreferenceModel {
-                            override val title = activity.getString(R.string.invoke_drawer_glow)
-                            override val summary = { activity.getString(R.string.invoke_drawer_glow_summary) }
-                            override val checked = { useDrawerGlow }
-                            override val onCheckedChange: (Boolean) -> Unit = { value ->
-                                useDrawerGlow = value
-                                store.setUseDrawerWakeGlow(value)
-                            }
-                        })
                         shortcutTitles.forEach { (entry, title) ->
                             SettingsCell(title, stringResource(shortcutActions.getValue(shortcuts.getValue(entry)))) {
                                 shortcutEditing = entry
