@@ -129,7 +129,10 @@ class CustomCrossActivityBackAnimation(
 
     override fun onPostCommitProgress(linearProgress: Float) {
         super.onPostCommitProgress(linearProgress)
-        if (closingTarget == null || enteringTarget == null) return
+        if (closingTarget == null || enteringTarget == null) {
+            applyTransaction()
+            return
+        }
 
         val closingProgress = closeAnimation!!.getPostCommitProgress(linearProgress)
         applyTransform(

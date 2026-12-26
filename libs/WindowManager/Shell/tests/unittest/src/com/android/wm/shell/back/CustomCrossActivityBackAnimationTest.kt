@@ -15,6 +15,7 @@
  */
 package com.android.wm.shell.back
 
+import android.animation.ValueAnimator
 import android.app.ActivityManager
 import android.app.ActivityManager.RunningTaskInfo
 import android.app.AppCompatTaskInfo
@@ -39,6 +40,7 @@ import com.android.wm.shell.RootTaskDisplayAreaOrganizer
 import com.android.wm.shell.ShellTestCase
 import junit.framework.TestCase.assertEquals
 import org.junit.Assert
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,6 +50,7 @@ import org.mockito.ArgumentMatchers.anyFloat
 import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.ArgumentMatchers.eq
 import org.mockito.Mock
+import org.mockito.Mockito.clearInvocations
 import org.mockito.Mockito.never
 import org.mockito.Mockito.times
 import org.mockito.kotlin.spy
@@ -131,6 +134,36 @@ class CustomCrossActivityBackAnimationTest : ShellTestCase() {
             Assert.fail("onBackInvoked throw remote exception")
         }
         finishCalled.await(1, TimeUnit.SECONDS)
+    }
+
+    @Test
+    fun fadeOutScrimWhenCommittedAnimationEndsEarly() {
+        assumeTrue(ValueAnimator.areAnimatorsEnabled())
+        startCustomAnimation()
+        customCrossActivityBackAnimation.getRunner().callback.onBackInvoked()
+        verify(transaction).setLayer(any(), eq(CrossActivityBackAnimation.SCRIM_FADE_OUT_LAYER))
+        verify(transaction, never()).remove(any())
+    }
+
+    @Test
+    fun removeScrimImmediatelyWhenCancelledBeforeCommit() {
+        startCustomAnimation()
+        customCrossActivityBackAnimation.getRunner().runner.onAnimationCancelled()
+        verify(transaction, never())
+            .setLayer(any(), eq(CrossActivityBackAnimation.SCRIM_FADE_OUT_LAYER))
+        verify(transaction).remove(any())
+    }
+
+    @Test
+    fun cancelPreviousScrimFadeOutWhenNewGestureStarts() {
+        assumeTrue(ValueAnimator.areAnimatorsEnabled())
+        startCustomAnimation()
+        customCrossActivityBackAnimation.getRunner().callback.onBackInvoked()
+        verify(transaction, never()).remove(any())
+
+        clearInvocations(mockCloseAnimation, mockOpenAnimation)
+        startCustomAnimation()
+        verify(transaction).remove(any())
     }
 
     @Test
