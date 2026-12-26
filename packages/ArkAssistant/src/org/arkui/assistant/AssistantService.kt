@@ -22,6 +22,7 @@ import android.os.Looper
 import android.os.ResultReceiver
 import android.os.SystemClock
 import android.util.Base64
+import android.util.Log
 import android.view.ScreenContent
 import org.arkui.assistant.protocol.AssistantInvocation
 import androidx.compose.runtime.getValue
@@ -93,6 +94,10 @@ class AssistantService : Service() {
     private var generation = 0
     private var snapshot = TaskSnapshot()
     private lateinit var overlay: AssistantOverlay
+    /** Bound per task on first notes tool call; closed in runTask's finally. */
+    @Volatile private var capabilityClient: CapabilityClient? = null
+    /** True after request_confirmation was approved; consumed by the next note write. */
+    @Volatile private var notesWriteApproved = false
     private var voicePermissionRequest: String? = null
     private val cancelVoiceOnScreenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -209,6 +214,7 @@ class AssistantService : Service() {
                 }
                 supplements.clear()
                 cancelled = false; paused = false; changingDisplay = false; operating = false
+                notesWriteApproved = false
                 val token = ++generation
                 val background = !noteSummary && intent.getBooleanExtra("background", false)
                 overlay.background = background
@@ -222,7 +228,7 @@ class AssistantService : Service() {
                 TaskState.update(snapshot)
                 overlay.show()
                 startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-                job = executor.submit { runTask(config, token, background, history, persona, noteSummary) }
+                job = executor.submit { runTask(config, token, background, history, persona, prompt, noteSummary) }
             }
         }
         if (!snapshot.running && !overlay.shown) stopSelf()
@@ -289,10 +295,12 @@ class AssistantService : Service() {
     }
 
     private fun runTask(config: AssistantConfig, token: Int, background: Boolean, history: List<ChatMessage>,
-        persona: Persona, noteSummary: Boolean) {
+        persona: Persona, prompt: String, noteSummary: Boolean) {
         val system = SystemBridge(this, overlay)
         val ai = AiClient(config)
         bridge = system; client = ai
+        val memoryStore = if (noteSummary) null else MemoryStore(this)
+        var memoryTouched = false
         try {
             // Allow the keyboard to leave; the overlay itself stays visible and is excluded by WM.
             Thread.sleep(400)
@@ -325,10 +333,33 @@ class AssistantService : Service() {
                         if (observed != observationVersion) continue else throw error
                     }
                 }
-                val composed = PromptComposer.compose(localeTag, config.control, config.steps, system.background, persona)
+                // Memory and capabilities can change during a task (remember/forget/notes tools), so rebuild every turn.
+                val memoryData = memoryStore?.read()
+                val capabilitySettings = if (noteSummary) CapabilitySettings() else CapabilityStore(this).read()
+                val notesUsable = !noteSummary && CapabilityHub.notesUsable(this, capabilitySettings)
+                val composed: String
+                val tools: JSONArray?
+                if (noteSummary || memoryData == null) {
+                    composed = PromptComposer.compose(localeTag, config.control, config.steps, system.background, persona)
+                    tools = null
+                } else {
+                    val style = PreferenceEngine.overrides(memoryData, persona)
+                    val rendered = MemoryBlock.render(memoryData, prompt)
+                    if (!memoryTouched && rendered.usedIds.isNotEmpty()) {
+                        memoryTouched = true
+                        val usedIds = rendered.usedIds
+                        val appContext = applicationContext
+                        MemoryWorker.submit { MemoryEngine.touchUsed(MemoryStore(appContext), usedIds) }
+                    }
+                    val toolsBlock = ToolRegistry.promptBlock(memoryData.settings.enabled, capabilitySettings, notesUsable)
+                    composed = PromptComposer.compose(localeTag, config.control, config.steps, system.background, persona,
+                        rendered.text, toolsBlock, style)
+                    tools = ToolRegistry.tools(config.control, memoryData.settings.enabled, capabilitySettings, notesUsable)
+                }
+                if (Log.isLoggable(PROMPT_TAG, Log.DEBUG)) Log.d(PROMPT_TAG, composed)
                 messages.getJSONObject(0).put("content", composed)
                 update(token) { it.copy(status = R.string.thinking, step = step, detail = "") }
-                val answer = ai.complete(messages, if (noteSummary) null else AiClient.tools(config.control))
+                val answer = ai.complete(messages, tools)
                 checkActive()
                 if (observed != observationVersion) {
                     continue
@@ -338,7 +369,10 @@ class AssistantService : Service() {
                 if (calls == null || calls.length() == 0) {
                     val result = if (answer.isNull("content")) "" else answer.getString("content").take(16000)
                     require(result.isNotBlank()) { "The AI service returned an empty answer" }
-                    if (finishTask(token, R.string.complete, result)) return
+                    if (finishTask(token, R.string.complete, result)) {
+                        if (!noteSummary) MemoryLearner.afterTask(applicationContext, prompt, history, result)
+                        return
+                    }
                     continue
                 }
                 require(!noteSummary) { "Device tools are unavailable to note summaries" }
@@ -357,7 +391,7 @@ class AssistantService : Service() {
                     }
                     val result = when {
                         index > 0 -> "Skipped. Call one tool at a time using a fresh screenshot."
-                        !observing && !launching && name !in setOf("capture", "list_apps", "wait", "request_confirmation") -> {
+                        !observing && !launching && name !in ToolRegistry.NO_SCREEN_TOOLS -> {
                             observing = true
                             "Read the fresh screenshot that follows before choosing a phone operation."
                         }
@@ -389,6 +423,7 @@ class AssistantService : Service() {
                 finishTask(token, R.string.failed, detail)
             }
         } finally {
+            capabilityClient?.close(); capabilityClient = null; notesWriteApproved = false
             system.close()
             if (bridge === system) bridge = null
             if (client === ai) client = null
@@ -402,6 +437,12 @@ class AssistantService : Service() {
             val target = args.optString("package")
             val label = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(target, 0)).toString() }.getOrDefault(target)
             title = getString(R.string.opening_app, label)
+        }
+        if (name == "remember" || name == "forget") {
+            title = if (name == "remember") PersonaText.of(this, "Saving to memory", "记住信息")
+            else PersonaText.of(this, "Forgetting memory", "忘记信息")
+        } else {
+            CapabilityText.toolTitle(this, name)?.let { title = it }
         }
         update(token) { it.copy(status = R.string.acting, detail = title,
             events = (it.events + TaskEvent(title, SystemClock.elapsedRealtime(), it.step)).takeLast(50)) }
@@ -417,14 +458,26 @@ class AssistantService : Service() {
                     .put("label", it.loadLabel(packageManager).toString()) }).toString()
             }
             "request_confirmation" -> {
-                require(config.control)
                 val question = args.getString("message").take(800)
                 require(question.isNotBlank())
                 if (!requestUserApproval(question, system, token)) {
                     denyAction(token)
                 }
+                notesWriteApproved = true
                 return "The user approved the stated task. Capture the current screen before acting."
             }
+            "remember" -> {
+                val store = MemoryStore(this)
+                if (!store.read().settings.enabled) return "Long-term memory is turned off in ArkAI settings. Nothing was saved."
+                return MemoryEngine.remember(store, args.optString("content", ""), args.optString("kind", "fact"), args.optString("key", ""))
+            }
+            "forget" -> {
+                val store = MemoryStore(this)
+                if (!store.read().settings.enabled) return "Long-term memory is turned off in ArkAI settings. Nothing was forgotten."
+                return MemoryEngine.forget(store, args.optString("query", ""))
+            }
+            "notes_search", "notes_recent", "notes_read", "notes_create", "notes_append", "notes_rename" ->
+                return runNotesTool(name, args)
         }
         require(config.control) { "Phone operations are disabled" }
         require(name in setOf("tap", "long_press", "swipe", "type_text", "key", "open_app", "open_url")) { "Unsupported tool" }
@@ -474,6 +527,34 @@ class AssistantService : Service() {
         } catch (e: IllegalStateException) {
             if (name == "open_app" || name == "open_url") throw e
             "Operation did not complete: " + (e.message ?: "system unavailable")
+        }
+    }
+
+    /** Runs one Ark笔记 capability tool through the signature-protected local provider. */
+    private fun runNotesTool(name: String, args: JSONObject): String {
+        val settings = CapabilityStore(this).read()
+        val writeTool = name in ToolRegistry.NOTES_WRITE_TOOLS
+        val readTool = name in ToolRegistry.NOTES_READ_TOOLS
+        if (readTool && !settings.notesRead) return "Reading notes is turned off in ArkAI settings."
+        if (writeTool && !settings.notesWrite) return "Writing notes is turned off in ArkAI settings."
+        if (!CapabilityHub.notesAvailable(this)) {
+            return "Ark笔记 is unavailable or its installed version does not support ArkAI access."
+        }
+        if (writeTool && !notesWriteApproved) {
+            return "Not changed: call request_confirmation with the exact note change and wait for the user's approval first."
+        }
+        // One approval authorises one write attempt; a retry needs a new confirmation.
+        if (writeTool) notesWriteApproved = false
+        val client = capabilityClient ?: CapabilityClient(this).also { capabilityClient = it }
+        return when (val result = client.call(name, args)) {
+            is CapabilityResult.Ok -> result.json
+            is CapabilityResult.Error -> {
+                if (result.message.contains("unavailable", ignoreCase = true)) {
+                    client.close()
+                    if (capabilityClient === client) capabilityClient = null
+                }
+                "Ark笔记 error: " + result.message
+            }
         }
     }
 
@@ -575,6 +656,11 @@ class AssistantService : Service() {
     internal fun command(action: String, prompt: String? = null, background: Boolean = false) {
         onStartCommand(Intent(this, AssistantService::class.java).setAction(action)
             .putExtra("prompt", prompt).putExtra("background", background), 0, 0)
+    }
+
+    /** Records a thumbs up/down from the conversation overlay; negative feedback may teach a preference. */
+    internal fun feedback(userMessage: String, assistantMessage: String, rating: Int, reason: String = "") {
+        MemoryLearner.feedback(applicationContext, userMessage, assistantMessage, rating, reason)
     }
 
     internal fun overlayHidden() { if (!snapshot.running) stopSelf() }
@@ -744,5 +830,7 @@ class AssistantService : Service() {
         const val NEW = "org.arkui.assistant.NEW"
         private const val CHANNEL = "assistant_tasks"
         private const val NOTIFICATION = 741
+        /** Log tag for the composed system prompt; only logged when log.tag.ArkAIPrompt=DEBUG. */
+        private const val PROMPT_TAG = "ArkAIPrompt"
     }
 }

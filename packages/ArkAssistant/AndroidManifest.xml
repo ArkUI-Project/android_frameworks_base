@@ -8,6 +8,11 @@
          tasks with the user's ArkAI provider without ever seeing the API key. -->
     <permission android:name="org.arkui.assistant.permission.AI_GATEWAY"
         android:protectionLevel="signature" />
+    <!-- Lets ArkAssistant read/write app data (Ark笔记) through a provider service that
+         requires this signature permission; the provider also rechecks the caller UID. -->
+    <permission android:name="org.arkui.assistant.permission.APP_CAPABILITY"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="org.arkui.assistant.permission.APP_CAPABILITY" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -23,6 +28,8 @@
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <package android:name="org.arkui.voice" />
+        <!-- Needed to discover and bind the Ark笔记 app-data capability service. -->
+        <package android:name="com.markleaf.notes" />
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent><action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" /></intent>

@@ -53,6 +53,7 @@ internal fun LabeledCell(title: String, subtitle: String, enabled: Boolean = tru
 internal fun PersonaScreen(
     padding: PaddingValues,
     persona: Persona,
+    learned: StyleOverrides = StyleOverrides(),
     save: (Persona) -> Unit,
 ) {
     val context = LocalContext.current
@@ -61,7 +62,7 @@ internal fun PersonaScreen(
     var draft by remember { mutableStateOf("") }
     var choosing by remember { mutableStateOf("") }
     val effective = PersonaPrompt.effective(persona)
-    val preview = PersonaPrompt.block(persona)
+    val preview = PersonaPrompt.block(persona, learned)
 
     Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).imePadding().padding(bottom = 32.dp)) {
         Category(t("Preset", "预设")) {

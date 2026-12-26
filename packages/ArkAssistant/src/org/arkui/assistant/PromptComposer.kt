@@ -17,10 +17,11 @@ internal object PromptComposer {
         persona: Persona,
         memoryBlock: String = "",
         toolsBlock: String = "",
+        style: StyleOverrides = StyleOverrides(),
     ): String {
         val sections = ArrayList<String>(4)
         sections += core(localeTag, control, steps, background)
-        PersonaPrompt.block(persona).takeIf { it.isNotBlank() }?.let { sections += it }
+        PersonaPrompt.block(persona, style).takeIf { it.isNotBlank() }?.let { sections += it }
         memoryBlock.trim().takeIf { it.isNotEmpty() }?.let { sections += it }
         toolsBlock.trim().takeIf { it.isNotEmpty() }?.let { sections += it }
         return sections.joinToString("\n\n")
@@ -72,11 +73,22 @@ internal object PersonaPrompt {
         Persona.CUSTOM to Style("balanced", "neutral", "plain"),
     )
 
-    fun effective(persona: Persona): Triple<String, String, String> {
-        val fallback = DEFAULTS[persona.preset] ?: DEFAULTS.getValue(Persona.DEFAULT)
-        val verbosity = persona.verbosity.takeIf { it in Persona.VERBOSITIES } ?: fallback.verbosity
-        val tone = persona.tone.takeIf { it in Persona.TONES } ?: fallback.tone
-        val formatting = persona.formatting.takeIf { it in Persona.FORMATTINGS } ?: fallback.formatting
+    /**
+     * Resolves the final style: an explicit persona field wins, then a preset that
+     * pins that dimension, then a learned preference (only while autoTune is on),
+     * then the preset/default baseline.
+     */
+    fun effective(persona: Persona, learned: StyleOverrides = StyleOverrides()): Triple<String, String, String> {
+        val base = DEFAULTS[persona.preset] ?: DEFAULTS.getValue(Persona.DEFAULT)
+        val tuned = persona.autoTune
+        val verbosity = persona.verbosity.takeIf { it in Persona.VERBOSITIES }
+            ?: if (persona.preset == Persona.CONCISE) base.verbosity
+            else learned.verbosity.takeIf { tuned && it in Persona.VERBOSITIES } ?: base.verbosity
+        val tone = persona.tone.takeIf { it in Persona.TONES }
+            ?: if (persona.preset == Persona.WARM || persona.preset == Persona.PLAYFUL) base.tone
+            else learned.tone.takeIf { tuned && it in Persona.TONES } ?: base.tone
+        val formatting = persona.formatting.takeIf { it in Persona.FORMATTINGS }
+            ?: learned.formatting.takeIf { tuned && it in Persona.FORMATTINGS } ?: base.formatting
         return Triple(verbosity, tone, formatting)
     }
 
@@ -85,23 +97,25 @@ internal object PersonaPrompt {
             persona.verbosity.isNotBlank() || persona.tone.isNotBlank() || persona.formatting.isNotBlank() ||
             persona.customInstructions.isNotBlank()
 
-    /** Returns an empty string while the persona is left at its defaults. */
-    fun block(persona: Persona, learnedPreferences: String = ""): String {
-        val learned = learnedPreferences.trim()
-        if (!isCustomized(persona) && !(persona.autoTune && learned.isNotEmpty())) return ""
-        val (verbosity, tone, formatting) = effective(persona)
-        val lines = ArrayList<String>(8)
+    /** Returns an empty string while the persona is default and nothing was learned. */
+    fun block(persona: Persona, learned: StyleOverrides = StyleOverrides()): String {
+        val tuning = persona.autoTune && !learned.isEmpty
+        if (!isCustomized(persona) && !tuning) return ""
+        val (verbosity, tone, formatting) = effective(persona, learned)
+        val address = persona.addressAs.ifBlank { if (persona.autoTune) learned.addressAs else "" }
+        val notes = if (persona.autoTune) learned.notes.filter { it.isNotBlank() }.take(5) else emptyList()
+        val lines = ArrayList<String>(9)
         lines += "PERSONA AND STYLE (apply unless it conflicts with the rules above; a direct request in the conversation takes precedence)"
         lines += if (persona.assistantName.isNotBlank()) {
             "- Identity: introduce yourself as ${persona.assistantName} when a name is needed."
         } else {
             "- Identity: you are ArkAI."
         }
-        if (persona.addressAs.isNotBlank()) lines += "- Address the user as: ${persona.addressAs}."
+        if (address.isNotBlank()) lines += "- Address the user as: $address."
         lines += "- Reply length: ${verbosityRule(verbosity)}"
         lines += "- Tone: ${toneRule(tone)}"
         lines += "- Formatting: ${formattingRule(formatting)}"
-        if (persona.autoTune && learned.isNotEmpty()) lines += "- Learned preferences: $learned"
+        if (notes.isNotEmpty()) lines += "- Learned preferences: " + notes.joinToString("; ")
         if (persona.customInstructions.isNotBlank()) {
             lines += "- Custom instructions from the user: ${persona.customInstructions}"
         }

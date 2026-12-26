@@ -44,3 +44,18 @@ data class Persona(
             text.replace(Regex("[\\r\\n\\t]+"), " ").trim().take(max)
     }
 }
+
+/**
+ * Style dimensions learned from preferences (see PreferenceEngine). They only
+ * apply where the user has not set the persona explicitly and [Persona.autoTune] is on.
+ */
+data class StyleOverrides(
+    val addressAs: String = "",
+    val verbosity: String = "",
+    val tone: String = "",
+    val formatting: String = "",
+    /** Free-form directives that have no dedicated persona field (e.g. language). */
+    val notes: List<String> = emptyList(),
+) {
+    val isEmpty: Boolean get() = addressAs.isBlank() && verbosity.isBlank() && tone.isBlank() && formatting.isBlank() && notes.isEmpty()
+}

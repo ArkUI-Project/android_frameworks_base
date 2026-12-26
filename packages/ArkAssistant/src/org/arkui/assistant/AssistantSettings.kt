@@ -132,6 +132,9 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
     var remove by remember { mutableStateOf(requestRemove) }
     var blocked by remember { mutableStateOf(store.blockedApps()) }
     var persona by remember { mutableStateOf(PersonaStore(activity).read()) }
+    var memory by remember { mutableStateOf(MemoryStore(activity).read()) }
+    var capabilities by remember { mutableStateOf(CapabilityStore(activity).read()) }
+    val notesAvailable = remember { CapabilityHub.notesAvailable(activity) }
     var privacyDialog by remember { mutableStateOf(false) }
     var meetingConsentDialog by remember { mutableStateOf(false) }
     var speechConsentRequest by remember { mutableStateOf<AssistantConfig?>(null) }
@@ -216,7 +219,9 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.close))
                 }
-                Text(if (page == "persona") PersonaText.of(activity, "Personality", "人格") else
+                Text(if (page == "persona") PersonaText.of(activity, "Personality", "人格")
+                    else if (page == "memory") MemoryText.of(activity, "Memory", "记忆")
+                    else if (page == "capabilities") CapabilityText.of(activity, "App data", "应用数据") else
                     stringResource(when (page) { "apps" -> R.string.blocked_apps; "speech" -> R.string.voice_input;
                         "providers" -> R.string.manage_providers; else -> R.string.settings }),
                     Modifier.weight(1f).padding(start = SettingsSpace.small1), style = MaterialTheme.typography.titleLarge)
@@ -228,8 +233,14 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
             if (selected == "apps") BlockedAppsScreen(activity, blocked, padding) { apps ->
                 blocked = apps; store.setBlockedApps(apps)
                 if (TaskState.current.running) activity.stopService(Intent(activity, AssistantService::class.java))
-            } else if (selected == "persona") PersonaScreen(padding, persona) { next ->
+            } else if (selected == "persona") PersonaScreen(padding, persona, PreferenceEngine.overrides(memory, persona)) { next ->
                 runCatching { persona = next; PersonaStore(activity).save(next) }
+                    .onFailure { Toast.makeText(activity, R.string.save_failed, Toast.LENGTH_LONG).show() }
+            } else if (selected == "memory") MemoryScreen(padding, memory) { next ->
+                runCatching { memory = MemoryStore(activity).write(next) }
+                    .onFailure { Toast.makeText(activity, R.string.save_failed, Toast.LENGTH_LONG).show() }
+            } else if (selected == "capabilities") CapabilityScreen(padding, capabilities, notesAvailable) { next ->
+                runCatching { capabilities = next; CapabilityStore(activity).write(next) }
                     .onFailure { Toast.makeText(activity, R.string.save_failed, Toast.LENGTH_LONG).show() }
             } else key(selected) { Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).imePadding()
                 .padding(bottom = 32.dp)) {
@@ -269,6 +280,13 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                     }
                     Category(PersonaText.of(activity, "Personalization", "个性化")) {
                         LabeledCell(PersonaText.of(activity, "Personality", "人格"), PersonaText.summary(activity, persona)) { page = "persona" }
+                    }
+                    Category(MemoryText.of(activity, "Memory", "记忆")) {
+                        LabeledCell(MemoryText.of(activity, "Long-term memory", "长期记忆"), MemoryText.summary(activity, memory)) { page = "memory" }
+                    }
+                    Category(CapabilityText.of(activity, "App data", "应用数据")) {
+                        LabeledCell(CapabilityText.of(activity, "Notes (Ark笔记)", "笔记（Ark笔记）"),
+                            CapabilityText.summary(activity, capabilities, notesAvailable)) { page = "capabilities" }
                     }
                     Category(stringResource(R.string.invoke_methods)) {
                         SwitchPreference(object : SwitchPreferenceModel {
@@ -496,6 +514,8 @@ internal class AssistantPrivacyTexts(zh: Boolean) {
         "笔记与转写：开启 ArkAI 后，Ark笔记 的会议转写文本会发送到该服务商做纠错与整理；点击星标会把笔记全文发送过去生成总结。",
         "语音：转写 API 留空时使用系统语音识别；配置独立转写服务后，录音会发送给该服务。",
         "密钥与直连：API Key 用 AndroidKeyStore 加密后仅保存在本机；请求直接发往你配置的 HTTPS 服务商，不经过 ArkUI 服务器；服务商对数据的处理适用其隐私政策。",
+        "应用数据：开启后，ArkAI 可按“应用数据”里的开关读取 Ark笔记 的标题、摘要和正文来回答你的问题；新建、追加或重命名笔记前会先请求你确认，且永远不能删除笔记。Ark笔记 文本会随请求发送给你配置的 AI 服务商。",
+        "长期记忆：记忆保存在本机应用私有存储中；与你请求相关的片段（含你明确要求记住的身份证号等个人资料）会随提示词发送给该服务商，可在“记忆”页查看、编辑、删除或清空。密码与验证码不会被保存。",
         "我们不收集遥测或账户信息；日志只记录条数、字数和模型名，不记录正文与 Key。",
         "关闭开关会停止全部语音与在线 AI 功能；可在“移除 ArkAI”中删除配置；请勿提交无权分享的敏感内容。"
     ) else listOf(
@@ -503,6 +523,8 @@ internal class AssistantPrivacyTexts(zh: Boolean) {
         "Notes and transcripts: with ArkAI enabled, Ark笔记 meeting transcripts are sent to that provider for correction and merging; tapping the ArkAI star sends the whole note for summarising.",
         "Voice: with the transcription API empty, system speech recognition is used; with a separate transcription service configured, recordings are sent to that service.",
         "Keys and direct connection: API keys are encrypted with AndroidKeyStore and stay on this device; requests go directly to your HTTPS provider, not through an ArkUI server; the provider's own privacy policy applies to its processing.",
+        "App data: with these switches on, ArkAI can read Ark笔记 titles, excerpts and bodies to answer your questions; creating, appending to or renaming a note always asks for your confirmation first, and ArkAI can never delete notes. Note text is sent to your configured AI provider with the request.",
+        "Long-term memory: memories stay in app-private storage on this device; relevant excerpts (including personal details you explicitly asked ArkAI to remember, such as an ID card number) are sent with the prompt to that provider and can be viewed, edited, deleted or cleared on the Memory page. Passwords and verification codes are never saved.",
         "We collect no telemetry and no account data; logs only record counts, character counts and model names, never text or keys.",
         "Switching the main switch off stops all voice and online AI features; provider settings can be removed via Remove ArkAI; do not submit sensitive content you are not allowed to share."
     )

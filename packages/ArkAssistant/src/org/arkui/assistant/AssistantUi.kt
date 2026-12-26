@@ -1076,6 +1076,13 @@ private fun ConversationPanel(host: AssistantOverlay) {
                                 ) {
                                     Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 6.dp)) {
                                         Text(message.text, style = MaterialTheme.typography.bodyLarge)
+                                        val zh = PersonaText.isZh(context)
+                                        fun t(en: String, zhText: String) = if (zh) zhText else en
+                                        val userPrompt = remember(messages, index) {
+                                            messages.subList(0, index).lastOrNull { it.user }?.text.orEmpty()
+                                        }
+                                        var rated by remember(message) { mutableStateOf(0) }
+                                        var complain by remember(message) { mutableStateOf(false) }
                                         Row(
                                             modifier = Modifier.padding(top = 6.dp),
                                             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1104,6 +1111,45 @@ private fun ConversationPanel(host: AssistantOverlay) {
                                                         .putExtra(Intent.EXTRA_TEXT, message.text), null,
                                                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                             }
+                                            IconButton(onClick = {
+                                                if (rated == 0) {
+                                                    host.feedback(userPrompt, message.text, 1)
+                                                    rated = 1
+                                                }
+                                            }) {
+                                                AnimatedGlyph(Icons.Rounded.ThumbUp,
+                                                    t(if (rated > 0) "Marked helpful" else "Helpful", if (rated > 0) "已标记有帮助" else "回答有帮助"),
+                                                    tint = if (rated > 0) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                                            }
+                                            IconButton(onClick = { complain = true }) {
+                                                AnimatedGlyph(Icons.Rounded.ThumbDown,
+                                                    t(if (rated < 0) "Marked not helpful" else "Not helpful", if (rated < 0) "已反馈需改进" else "回答需改进"),
+                                                    tint = if (rated < 0) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                                            }
+                                        }
+                                        if (complain) {
+                                            var reason by remember(message) { mutableStateOf("") }
+                                            AlertDialog(onDismissRequest = { complain = false },
+                                                title = { Text(t("What should be better?", "哪里需要改进？")) },
+                                                text = {
+                                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        Text(t("Optional. ArkAI learns a reply-style preference from this and applies it next time.",
+                                                            "选填。ArkAI 会据此学习答复方式偏好，下次回答生效。"),
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                        OutlinedTextField(reason, { reason = it.replace("\n", " ").take(200) },
+                                                            Modifier.fillMaxWidth(), placeholder = {
+                                                                Text(t("e.g. too long, too much detail", "例如：太长、太啰嗦"))
+                                                            }, shape = RoundedCornerShape(16.dp), maxLines = 3)
+                                                    }
+                                                },
+                                                confirmButton = {
+                                                    TextButton(onClick = {
+                                                        host.feedback(userPrompt, message.text, -1, reason.trim())
+                                                        rated = -1; complain = false
+                                                    }) { Text(t("Send feedback", "提交反馈")) }
+                                                },
+                                                dismissButton = { TextButton(onClick = { complain = false }) { Text(stringResource(R.string.cancel)) } })
                                         }
                                     }
                                 }

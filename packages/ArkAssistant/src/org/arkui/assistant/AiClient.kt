@@ -8,6 +8,7 @@ import java.util.concurrent.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** HTTP client for the user's configured OpenAI-compatible chat completions endpoint. */
 internal class AiClient(private val config: AssistantConfig) {
     @Volatile private var connection: HttpURLConnection? = null
     @Volatile private var cancelled = false
@@ -61,41 +62,6 @@ internal class AiClient(private val config: AssistantConfig) {
                 request.disconnect()
                 if (connection === request) connection = null
             }
-        }
-    }
-
-    companion object {
-        private fun tool(name: String, description: String, properties: JSONObject = JSONObject(),
-            required: List<String> = emptyList()): JSONObject = JSONObject().put("type", "function")
-            .put("function", JSONObject().put("name", name).put("description", description)
-                .put("parameters", JSONObject().put("type", "object").put("properties", properties)
-                    .put("required", JSONArray(required)).put("additionalProperties", false)))
-
-        private fun field(type: String, description: String) = JSONObject().put("type", type).put("description", description)
-        fun tools(control: Boolean): JSONArray {
-            val tools = JSONArray().put(tool("capture", "Read a fresh screenshot of the current screen."))
-                .put(tool("list_apps", "List launchable apps and their package names."))
-                .put(tool("wait", "Wait for a page to load, then get a fresh screenshot.",
-                    JSONObject().put("milliseconds", field("integer", "100 to 3000 milliseconds")), listOf("milliseconds")))
-            if (!control) return tools
-            val point = JSONObject().put("x", field("integer", "Horizontal coordinate, 0 to 1000"))
-                .put("y", field("integer", "Vertical coordinate, 0 to 1000"))
-            tools.put(tool("tap", "Tap the current screen. Use coordinates from the most recent screenshot.", point, listOf("x", "y")))
-                .put(tool("long_press", "Touch and hold for 650 ms.", JSONObject(point.toString()), listOf("x", "y")))
-                .put(tool("swipe", "Swipe from (x,y) to (end_x,end_y). All coordinates are 0 to 1000.",
-                    JSONObject(point.toString()).put("end_x", field("integer", "End horizontal coordinate"))
-                        .put("end_y", field("integer", "End vertical coordinate")), listOf("x", "y", "end_x", "end_y")))
-                .put(tool("type_text", "Paste Unicode text into the focused field. Tap the field first.",
-                    JSONObject().put("text", field("string", "Text to insert, at most 4000 characters")), listOf("text")))
-                .put(tool("key", "Press a navigation key: back, home, recents or enter.",
-                    JSONObject().put("key", field("string", "back, home, recents or enter").put("enum", JSONArray(listOf("back", "home", "recents", "enter")))), listOf("key")))
-                .put(tool("open_app", "Open an app using a package name returned by list_apps. No capture of the current app is needed before launching.",
-                    JSONObject().put("package", field("string", "Installed app package name")), listOf("package")))
-                .put(tool("open_url", "Open an HTTPS webpage or search URL in the browser.",
-                    JSONObject().put("url", field("string", "HTTPS URL")), listOf("url")))
-                .put(tool("request_confirmation", "Pause for the user's explicit confirmation before sending, submitting, purchasing, deleting or changing security settings.",
-                    JSONObject().put("message", field("string", "Explain the exact operation in the user's language")), listOf("message")))
-            return tools
         }
     }
 }

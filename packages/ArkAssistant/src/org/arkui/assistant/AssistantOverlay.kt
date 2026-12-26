@@ -416,6 +416,9 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
 
     fun command(action: String) = service.command(action)
 
+    fun feedback(userMessage: String, assistantMessage: String, rating: Int, reason: String = "") =
+        service.feedback(userMessage, assistantMessage, rating, reason)
+
     fun destroy() {
         service.cancelPowerKeyHold()
         main.removeCallbacksAndMessages(null)
