@@ -24,7 +24,13 @@ import static com.android.server.inputmethod.TestUtils.createFakeSubtypes;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.res.Resources;
 import android.os.Parcel;
 import android.os.Parcelable;
 import android.view.inputmethod.InputMethodInfo;
@@ -33,10 +39,35 @@ import androidx.annotation.NonNull;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 
 public final class InputMethodInfoUtilsTest {
+
+    @Test
+    public void configuredSystemImeIsDefaultWithoutDeclaredSubtypes() {
+        final var imi = createFakeInputMethodInfo(TEST_IME_ID1, new ArrayList<>());
+        imi.getServiceInfo().applicationInfo.flags |= ApplicationInfo.FLAG_SYSTEM;
+        final Context context = mock(Context.class);
+        when(context.getResources()).thenReturn(Resources.getSystem());
+        when(context.getString(com.android.internal.R.string.config_defaultSystemInputMethod))
+                .thenReturn(imi.getId());
+
+        assertEquals(List.of(imi),
+                InputMethodInfoUtils.getDefaultEnabledImes(context, List.of(imi), true));
+    }
+
+    @Test
+    public void configuredDefaultDoesNotSelectAnOrdinaryInstalledIme() {
+        final var imi = createFakeInputMethodInfo(TEST_IME_ID1, new ArrayList<>());
+        final Context context = mock(Context.class);
+        when(context.getString(com.android.internal.R.string.config_defaultSystemInputMethod))
+                .thenReturn(imi.getId());
+
+        assertNull(InputMethodInfoUtils.getConfiguredDefaultIme(context, List.of(imi)));
+    }
 
     @Test
     public void testMarshalSameObject() {

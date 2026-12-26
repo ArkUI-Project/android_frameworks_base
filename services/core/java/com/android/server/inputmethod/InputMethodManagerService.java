@@ -5173,8 +5173,11 @@ public final class InputMethodManagerService implements IInputMethodManagerImpl.
     @GuardedBy("ImfLock.class")
     private boolean chooseNewDefaultIMELocked(@UserIdInt int userId) {
         final InputMethodSettings settings = InputMethodSettingsRepository.get(userId);
-        final InputMethodInfo imi = InputMethodInfoUtils.getMostApplicableDefaultIME(
-                settings.getEnabledInputMethodList());
+        final List<InputMethodInfo> enabledImes = settings.getEnabledInputMethodList();
+        final InputMethodInfo configured =
+                InputMethodInfoUtils.getConfiguredDefaultIme(mContext, enabledImes);
+        final InputMethodInfo imi = configured != null ? configured
+                : InputMethodInfoUtils.getMostApplicableDefaultIME(enabledImes);
         if (imi != null) {
             ProtoLog.v(IMMS_DEBUG, "New default IME was selected: %s", imi.getId());
             resetSelectedInputMethodAndSubtypeLocked(imi.getId(), userId);

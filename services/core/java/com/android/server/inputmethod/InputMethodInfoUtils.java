@@ -67,6 +67,11 @@ final class InputMethodInfoUtils {
         @NonNull
         private final LinkedHashSet<InputMethodInfo> mInputMethodSet = new LinkedHashSet<>();
 
+        InputMethodListBuilder add(InputMethodInfo imi) {
+            mInputMethodSet.add(imi);
+            return this;
+        }
+
         InputMethodListBuilder fillImes(List<InputMethodInfo> imis, Context context,
                 boolean checkDefaultAttribute, @Nullable Locale locale, boolean checkCountry,
                 String requiredSubtypeMode) {
@@ -171,21 +176,38 @@ final class InputMethodInfoUtils {
 
     static ArrayList<InputMethodInfo> getDefaultEnabledImes(
             Context context, List<InputMethodInfo> imis, boolean onlyMinimum) {
-        final Locale fallbackLocale = getFallbackLocaleForDefaultIme(imis, context);
+        final InputMethodInfo configured = getConfiguredDefaultIme(context, imis);
         // We will primarily rely on the system locale, but also keep relying on the fallback locale
         // as a last resort.
         // Also pick up suitable IMEs regardless of the software keyboard support (e.g. Voice IMEs),
         // then pick up suitable auxiliary IMEs when necessary (e.g. Voice IMEs with "automatic"
         // subtype)
         final Locale systemLocale = LocaleUtils.getSystemLocaleFromContext(context);
-        final InputMethodListBuilder builder =
-                getMinimumKeyboardSetWithSystemLocale(imis, context, systemLocale, fallbackLocale);
+        final InputMethodListBuilder builder = configured != null
+                ? new InputMethodListBuilder().add(configured)
+                : getMinimumKeyboardSetWithSystemLocale(imis, context, systemLocale,
+                        getFallbackLocaleForDefaultIme(imis, context));
         if (!onlyMinimum) {
             builder.fillImes(imis, context, true /* checkDefaultAttribute */, systemLocale,
                             true /* checkCountry */, SUBTYPE_MODE_ANY)
                     .fillAuxiliaryImes(imis, context);
         }
         return builder.build();
+    }
+
+    @Nullable
+    static InputMethodInfo getConfiguredDefaultIme(Context context, List<InputMethodInfo> imis) {
+        final String configuredId = context.getString(
+                com.android.internal.R.string.config_defaultSystemInputMethod);
+        if (TextUtils.isEmpty(configuredId)) {
+            return null;
+        }
+        for (InputMethodInfo imi : imis) {
+            if (imi.isSystem() && !imi.isAuxiliaryIme() && configuredId.equals(imi.getId())) {
+                return imi;
+            }
+        }
+        return null;
     }
 
     static ArrayList<InputMethodInfo> getDefaultEnabledImes(
