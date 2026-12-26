@@ -7,6 +7,7 @@ import android.media.AudioFormat
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.SynthesisCallback
 import android.speech.tts.SynthesisRequest
 import android.speech.tts.TextToSpeech
@@ -23,8 +24,9 @@ class ArkTextToSpeechService : TextToSpeechService() {
     private var engine: OfflineTts? = null
     private val main = Handler(Looper.getMainLooper())
     private val cleanup = Executors.newSingleThreadExecutor()
-    private val releaseIdle = Runnable { cleanup.execute(::releaseEngine) }
+    private val releaseIdle = Runnable { cleanup.execute(::releaseIdleEngine) }
     @Volatile private var destroyed = false
+    @Volatile private var idleSince = Long.MAX_VALUE
 
     override fun onIsLanguageAvailable(language: String, country: String, variant: String): Int =
         when (language) {
@@ -51,6 +53,7 @@ class ArkTextToSpeechService : TextToSpeechService() {
             fail(callback, TextToSpeech.ERROR_INVALID_REQUEST)
             return
         }
+        idleSince = Long.MAX_VALUE
         main.removeCallbacks(releaseIdle)
         try {
             synchronized(modelLock) {
@@ -66,11 +69,12 @@ class ArkTextToSpeechService : TextToSpeechService() {
                 var sentPcm = false
                 var failed = maxBytes < 2
                 if (!failed) {
+                    val pcm = ByteArray(maxBytes)
                     // Sherpa JNI looks up invoke(float[]) directly on the callback class.
                     val onSamples = object : (FloatArray) -> Int {
                         override fun invoke(samples: FloatArray): Int {
                             if (generation.get() != token || failed) return 0
-                            failed = !writePcm(samples, maxBytes, callback, token)
+                            failed = !writePcm(samples, pcm, callback, token)
                             sentPcm = sentPcm || samples.isNotEmpty()
                             return if (failed) 0 else 1
                         }
@@ -89,10 +93,13 @@ class ArkTextToSpeechService : TextToSpeechService() {
             Log.e("ArkVoice", "Native synthesis runtime unavailable", failure)
             if (generation.get() == token) fail(callback, TextToSpeech.ERROR_SERVICE)
         } finally {
-            main.post { if (!destroyed) {
-                main.removeCallbacks(releaseIdle)
-                main.postDelayed(releaseIdle, 20_000)
-            } }
+            idleSince = SystemClock.uptimeMillis()
+            main.post {
+                if (!destroyed) {
+                    main.removeCallbacks(releaseIdle)
+                    main.postDelayed(releaseIdle, IDLE_TIMEOUT_MS)
+                }
+            }
         }
     }
 
@@ -102,10 +109,9 @@ class ArkTextToSpeechService : TextToSpeechService() {
         callback.done()
     }
 
-    private fun writePcm(samples: FloatArray, bufferSize: Int, callback: SynthesisCallback,
+    private fun writePcm(samples: FloatArray, pcm: ByteArray, callback: SynthesisCallback,
         token: Int): Boolean {
         if (samples.isEmpty()) return true
-        val pcm = ByteArray(minOf(bufferSize, samples.size * 2))
         var offset = 0
         while (offset < samples.size && generation.get() == token) {
             val count = minOf(pcm.size / 2, samples.size - offset)
@@ -122,16 +128,27 @@ class ArkTextToSpeechService : TextToSpeechService() {
         return offset == samples.size
     }
 
-    private fun releaseEngine() = synchronized(modelLock) {
+    private fun releaseIdleEngine() = synchronized(modelLock) {
+        // A cleanup task may have been queued just before another utterance began.
+        if (SystemClock.uptimeMillis() - idleSince >= IDLE_TIMEOUT_MS) {
+            releaseEngineLocked()
+        }
+    }
+
+    private fun releaseEngineLocked() {
         engine?.release()
         engine = null
+    }
+
+    private companion object {
+        const val IDLE_TIMEOUT_MS = 20_000L
     }
 
     override fun onDestroy() {
         destroyed = true
         onStop()
         main.removeCallbacks(releaseIdle)
-        cleanup.execute(::releaseEngine)
+        cleanup.execute { synchronized(modelLock) { releaseEngineLocked() } }
         cleanup.shutdown()
         super.onDestroy()
     }

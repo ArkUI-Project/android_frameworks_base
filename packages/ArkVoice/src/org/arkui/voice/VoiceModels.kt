@@ -2,6 +2,8 @@
 package org.arkui.voice
 
 import android.os.Environment
+import com.k2fsa.sherpa.onnx.EndpointConfig
+import com.k2fsa.sherpa.onnx.EndpointRule
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
@@ -15,6 +17,7 @@ import java.io.File
 
 internal object VoiceModels {
     const val SAMPLE_RATE = 16_000
+    const val MAX_RECORDING_MS = 30_000L
     private val directory = File(Environment.getProductDirectory(), "etc/arkvoice")
     private val sttDirectory = File(directory, "stt")
     private val ttsDirectory = File(directory, "tts")
@@ -38,6 +41,9 @@ internal object VoiceModels {
             tokens = stt("tokens.txt"),
             numThreads = threads(4),
             modelType = "zipformer",
+        ),
+        endpointConfig = EndpointConfig(
+            rule3 = EndpointRule(false, 0f, MAX_RECORDING_MS / 1000f),
         ),
         enableEndpoint = true,
     ))

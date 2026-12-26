@@ -36,9 +36,14 @@ class ArkSpeechRecognitionService : RecognitionService() {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private var current: Session? = null
+    @Volatile private var idleSince = Long.MAX_VALUE
     // Accessed only by the worker. Each session owns its own decoding stream.
     private var engine: OnlineRecognizer? = null
-    private val releaseIdle = Runnable { worker.execute(::releaseEngine) }
+    private val releaseIdle = Runnable {
+        worker.execute {
+            if (SystemClock.uptimeMillis() - idleSince >= IDLE_TIMEOUT_MS) releaseEngine()
+        }
+    }
 
     override fun onCheckRecognitionSupport(
         recognizerIntent: Intent,
@@ -58,6 +63,7 @@ class ArkSpeechRecognitionService : RecognitionService() {
             listener.error(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)
             return
         }
+        idleSince = Long.MAX_VALUE
         main.removeCallbacks(releaseIdle)
         val context = createContext(ContextParams.Builder()
             .setNextAttributionSource(listener.callingAttributionSource).build())
@@ -79,13 +85,25 @@ class ArkSpeechRecognitionService : RecognitionService() {
         if (current?.client !== listener) return
         current?.canceled = true
         current = null
-        main.postDelayed(releaseIdle, 20_000)
+        scheduleIdleRelease()
     }
 
     private fun recognize(session: Session) {
         var audio: AudioRecord? = null
         try {
             if (session.canceled) return
+            val recognizer = engine ?: try {
+                VoiceModels.recognizer().also { engine = it }
+            } catch (failure: RuntimeException) {
+                Log.w("ArkVoice", "Could not initialize local recognition model", failure)
+                finish(session) { error(SpeechRecognizer.ERROR_SERVER) }
+                return
+            }
+            if (session.canceled) return
+            if (session.stopTime != Long.MAX_VALUE) {
+                finish(session) { error(SpeechRecognizer.ERROR_NO_MATCH) }
+                return
+            }
             val rate = VoiceModels.SAMPLE_RATE
             val format = AudioFormat.Builder().setSampleRate(rate)
                 .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
@@ -98,21 +116,27 @@ class ArkSpeechRecognitionService : RecognitionService() {
                 .setAudioFormat(format).setBufferSizeInBytes(maxOf(buffer, rate * 2 * 4))
                 .setContext(session.microphoneContext).build()
             audio = recorder
+            if (session.canceled) return
+            if (session.stopTime != Long.MAX_VALUE) {
+                finish(session) { error(SpeechRecognizer.ERROR_NO_MATCH) }
+                return
+            }
             recorder.startRecording()
             check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             val started = SystemClock.elapsedRealtime()
             deliver(session) { readyForSpeech(Bundle.EMPTY) }
-            val recognizer = engine ?: VoiceModels.recognizer().also { engine = it }
             val stream = recognizer.createStream()
             try {
                 val pcm = ShortArray(rate / 10)
+                val fullFrame = FloatArray(pcm.size)
                 var lastText = ""
                 var lastPartialTime = 0L
                 var began = false
+                var resultChanged = false
                 var samplesRead = 0L
                 while (!session.canceled) {
                     val now = SystemClock.elapsedRealtime()
-                    val stopAt = minOf(session.stopTime, started + 30_000)
+                    val stopAt = minOf(session.stopTime, started + VoiceModels.MAX_RECORDING_MS)
                     val ending = now >= stopAt
                     val remaining = (stopAt - started) * rate / 1000 - samplesRead
                     if (remaining <= 0) break
@@ -125,19 +149,30 @@ class ArkSpeechRecognitionService : RecognitionService() {
                         continue
                     }
                     samplesRead += count
-                    val samples = FloatArray(count) { pcm[it] / 32768f }
-                    val power = samples.fold(0.0) { sum, sample -> sum + sample * sample } / count
-                    val rms = (10 * log10(power.coerceAtLeast(1e-8)) + 50).toFloat()
+                    // The JNI API consumes the entire array, including on a short read.
+                    val samples = if (count == fullFrame.size) fullFrame else FloatArray(count)
+                    for (i in 0 until count) samples[i] = pcm[i] / 32768f
                     stream.acceptWaveform(samples, rate)
-                    while (!session.canceled && recognizer.isReady(stream)) recognizer.decode(stream)
-                    val text = recognizer.getResult(stream).text.trim()
-                    if (!began && text.isNotEmpty()) {
-                        began = true
-                        deliver(session) { beginningOfSpeech() }
+                    while (!session.canceled && recognizer.isReady(stream)) {
+                        recognizer.decode(stream)
+                        resultChanged = true
                     }
-                    if (now - lastPartialTime >= 100) {
-                        lastPartialTime = now
+                    if (session.canceled) break
+                    val updateTime = SystemClock.elapsedRealtime()
+                    val reportIntervalElapsed = updateTime - lastPartialTime >= 100
+                    if (reportIntervalElapsed) {
+                        lastPartialTime = updateTime
+                        val power = samples.fold(0.0) { sum, sample -> sum + sample * sample } / count
+                        val rms = (10 * log10(power.coerceAtLeast(1e-8)) + 50).toFloat()
                         deliver(session) { rmsChanged(rms) }
+                    }
+                    if (resultChanged && (!began || (session.partialResults && reportIntervalElapsed))) {
+                        resultChanged = false
+                        val text = recognizer.getResult(stream).text.trim()
+                        if (!began && text.isNotEmpty()) {
+                            began = true
+                            deliver(session) { beginningOfSpeech() }
+                        }
                         if (session.partialResults && text.isNotEmpty() && text != lastText) {
                             lastText = text
                             deliver(session) { partialResults(resultsBundle(text)) }
@@ -188,7 +223,17 @@ class ArkSpeechRecognitionService : RecognitionService() {
 
     private fun finish(session: Session, action: Callback.() -> Unit) = deliver(session) {
         current = null
-        try { action() } finally { main.postDelayed(releaseIdle, 20_000) }
+        try { action() } finally { scheduleIdleRelease() }
+    }
+
+    private fun scheduleIdleRelease() {
+        idleSince = SystemClock.uptimeMillis()
+        main.removeCallbacks(releaseIdle)
+        main.postDelayed(releaseIdle, IDLE_TIMEOUT_MS)
+    }
+
+    private companion object {
+        const val IDLE_TIMEOUT_MS = 20_000L
     }
 
     private fun releaseEngine() {
