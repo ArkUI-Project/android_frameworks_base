@@ -7,7 +7,6 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.RectF
 import android.graphics.Shader
 import android.hardware.display.DisplayManager
 import android.os.Handler
@@ -16,7 +15,6 @@ import android.os.Looper
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.Display
-import android.view.SurfaceControl
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.View
@@ -67,16 +65,17 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
     private var composition: ComposeView? = null
     private var powerMenuComposition: ComposeView? = null
     private var powerMenuDeadline by mutableLongStateOf(0L)
-    private var backdrop: ProgressiveBlur? = null
-    private var invocationGlow: AssistantInvocationGlow? = null
-    private var focus = false
+    private var backdrop: BackdropTint? = null
+    private var wakeWindow: AssistantWakeWindow? = null
+    private var imeInputEnabled = false
     private var passthrough = false
     private val store = ConfigStore(service)
     val configured = store.enabled
     private val back = OnBackInvokedCallback {
+        if (!visible || passthrough) return@OnBackInvokedCallback
         if (voice.state.active || voice.state.error.isNotBlank()) voice.cancel()
         else if (progress) closeProgress()
-        else if (expanded) expanded = false else hide()
+        else hide()
     }
     private var visible by mutableStateOf(false)
     var expanded by mutableStateOf(false)
@@ -96,15 +95,15 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
     var supplement by mutableStateOf(false)
     var draft by mutableStateOf("")
     var background by mutableStateOf(false)
+    var stopSpeechOutput: (() -> Unit)? = null
     val voice = SpeechInput(service, { text ->
-        draft = text
         if (text.isNotBlank()) submit(text)
     }, { voiceHeld = false; service.voiceFinished() })
     val shown: Boolean get() = root != null
     private val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
             or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
         PixelFormat.TRANSLUCENT).apply {
         gravity = Gravity.BOTTOM
@@ -122,6 +121,7 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         if (root == null) {
             val frame = object : FrameLayout(context) {
                 private var outsideDown: MotionEvent? = null
+                private var backDispatcher: OnBackInvokedDispatcher? = null
                 private val touchRegion = ViewTreeObserver.OnComputeInternalInsetsListener { insets ->
                     insets.setTouchableInsets(ViewTreeObserver.InternalInsetsInfo.TOUCHABLE_INSETS_REGION)
                     // Reserve the system's swipe-up area even when the navigation bar is
@@ -171,20 +171,21 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
                                 minOf(measuredHeight, maxOf(contentHeight,
                                     (resources.displayMetrics.density * 280).toInt() + blur.bottomInset)), MeasureSpec.EXACTLY))
                     }
-                    invocationGlow?.measure(MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY))
                     powerMenuComposition?.measure(widthSpec,
                         MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.AT_MOST))
                 }
                 override fun onAttachedToWindow() {
                     super.onAttachedToWindow()
                     viewTreeObserver.addOnComputeInternalInsetsListener(touchRegion)
-                    post { findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back) }
+                    backDispatcher = findOnBackInvokedDispatcher()
+                    backDispatcher?.registerOnBackInvokedCallback(
+                        OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
                 }
                 override fun onDetachedFromWindow() {
                     outsideDown?.recycle(); outsideDown = null
                     viewTreeObserver.removeOnComputeInternalInsetsListener(touchRegion)
-                    findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(back)
+                    backDispatcher?.unregisterOnBackInvokedCallback(back)
+                    backDispatcher = null
                     super.onDetachedFromWindow()
                 }
             }.apply {
@@ -192,12 +193,9 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
                 setViewTreeLifecycleOwner(this@AssistantOverlay)
                 setViewTreeSavedStateRegistryOwner(this@AssistantOverlay)
             }
-            val blur = ProgressiveBlur(context)
+            val blur = BackdropTint(context)
             backdrop = blur
             frame.addView(blur, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-            val glow = AssistantInvocationGlow(context)
-            invocationGlow = glow
-            frame.addView(glow, FrameLayout.LayoutParams(-1, -1))
             val compose = ComposeView(context).apply {
                 setContent {
                     AssistantTheme {
@@ -227,7 +225,7 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
             }
             powerMenuComposition = powerMenu
             frame.addView(powerMenu, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-            // Vote only while drawing, including Compose's child views and the wake glow.
+            // Vote only while drawing, including Compose's child views.
             // Let the display policy choose the high rate supported by the current mode.
             frame.propagateRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH, true)
             root = frame; composition = compose
@@ -236,7 +234,15 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
             registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         }
         visible = true
-        effect?.let { invocationGlow?.play(it) }
+        effect?.let {
+            try {
+                val window = wakeWindow ?: AssistantWakeWindow(service, context).also { wakeWindow = it }
+                window.play(it)
+            } catch (failure: RuntimeException) {
+                android.util.Log.w("ArkAI", "Wake perimeter unavailable", failure)
+                stopInvocationGlow()
+            }
+        }
     }
 
     private val remove = Runnable {
@@ -244,7 +250,7 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         powerMenuComposition?.disposeComposition(); powerMenuComposition = null
         root?.let { manager.removeViewImmediate(it) }; root = null
         backdrop = null
-        invocationGlow = null
+        wakeWindow = null
         registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         service.overlayHidden()
@@ -252,8 +258,13 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
 
     fun hide() {
         service.cancelPowerKeyHold()
-        invocationGlow?.stop()
-        voice.cancel(); visible = false; setFocus(false)
+        stopInvocationGlow()
+        service.cancelVoicePermission()
+        voice.cancel()
+        visible = false
+        textInput = false
+        // Hold window focus while the drawer exits. Removal returns it to the app below.
+        setImeInputEnabled(false)
         if (root != null) main.postDelayed(remove, (AssistantMotion.exit + 30).toLong()) else service.overlayHidden()
     }
 
@@ -261,13 +272,15 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
 
     fun setPowerMenuHold(deadline: Long) { powerMenuDeadline = deadline }
 
+    fun stopInvocationGlow() { wakeWindow?.stop() }
+
     fun setBackdrop(color: Int, voice: Boolean, bottomInset: Int, voiceReveal: Float) {
         backdrop?.configure(color, voice, bottomInset)
-        invocationGlow?.setPresentation(bottomInset, voiceReveal)
+        wakeWindow?.setVoiceReveal(voiceReveal)
     }
 
-    fun setFocus(value: Boolean) {
-        focus = value
+    fun setImeInputEnabled(value: Boolean) {
+        imeInputEnabled = value && visible
         updateFlags()
     }
 
@@ -285,9 +298,14 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
     private fun updateFlags() {
         val previous = params.flags
         params.flags = params.flags and (WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE).inv()
-        if (!focus || passthrough) params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        if (passthrough) params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM).inv()
+        if (passthrough) {
+            params.flags = params.flags or (WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        } else if (!imeInputEnabled) {
+            params.flags = params.flags or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+        }
         if (params.flags != previous) root?.let { manager.updateViewLayout(it, params) }
     }
 
@@ -302,14 +320,14 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         if (!TaskState.current.running) { closeProgress(); expanded = true; return }
         voice.cancel(); supplement = false; progress = true; expanded = true
         preview = TaskState.current.background
-        setFocus(false)
+        setImeInputEnabled(false)
     }
 
     fun closeProgress() { progress = false; previewExpanded = false }
 
     fun collapse() { closeProgress(); expanded = false }
 
-    fun openKeyboard() { textInput = true; setFocus(true) }
+    fun openKeyboard() { textInput = true; setImeInputEnabled(true) }
 
     fun previewFrame() = service.previewFrame()
 
@@ -317,7 +335,7 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
 
     fun submit(text: String = draft) {
         if (text.isBlank()) return
-        voice.cancel(); setFocus(false); supplement = false
+        voice.cancel(); setImeInputEnabled(false); supplement = false
         textInput = false
         draft = ""
         service.command(AssistantService.START, text.trim(), TaskState.current.running && background)
@@ -333,8 +351,13 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         if (TaskState.current.running && !TaskState.current.paused) service.command(AssistantService.PAUSE)
         service.requestVoicePermission { granted ->
             if (granted) {
-                setFocus(false); voice.start(voiceHeld)
-                if (finishHeldVoice) voice.finish()
+                if (finishHeldVoice) {
+                    voiceHeld = false
+                } else {
+                    stopSpeechOutput?.invoke()
+                    setImeInputEnabled(false)
+                    voice.start(voiceHeld, allowCloud = true)
+                }
             } else voiceHeld = false
         }
     }
@@ -349,68 +372,28 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
     fun destroy() {
         service.cancelPowerKeyHold()
         main.removeCallbacksAndMessages(null)
-        invocationGlow?.stop()
+        stopInvocationGlow()
         voice.destroy(); visible = false
         composition?.disposeComposition(); composition = null
         powerMenuComposition?.disposeComposition(); powerMenuComposition = null
         root?.let { manager.removeViewImmediate(it) }; root = null
         backdrop = null
-        invocationGlow = null
+        wakeWindow = null
         registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
     }
 }
 
-/** Cross-app backdrop blur must sample SurfaceFlinger, not the assistant's Compose layer. */
-private class ProgressiveBlur(context: Context) : View(context) {
+/** Backdrop tint gradient. Cross-window blur is intentionally omitted: it stalled composition. */
+private class BackdropTint(context: Context) : View(context) {
     private val tint = Paint()
-    private val manager = context.getSystemService(WindowManager::class.java)
-    private var enabled = false
     private var voice = false
     private var strength = 0f
     var bottomInset = 0
         private set
     private var color = 0xfff8faf5.toInt()
-    private val location = IntArray(2)
-    private val appliedBounds = RectF()
-    private var appliedLayerId = -1
-    private var appliedRadius = -1
     private var gradientTop = Float.NaN
     private var gradientBottom = Float.NaN
     private var gradientColor = 0
-    private var observer: ViewTreeObserver? = null
-    private val listener = java.util.function.Consumer<Boolean> { enabled = it; invalidate() }
-    private val preDraw = ViewTreeObserver.OnPreDrawListener {
-        val root = viewRootImpl
-        val surface = root?.surfaceControl
-        if (surface != null && surface.isValid) {
-            getLocationInSurface(location)
-            val bottom = (height - bottomInset).coerceAtLeast(0).toFloat()
-            val depth = minOf(bottom, resources.displayMetrics.density * if (voice) 300 else 280)
-            val left = location[0].toFloat()
-            val top = location[1] + bottom - depth
-            val right = left + width
-            val surfaceBottom = location[1] + bottom
-            val radius = if (enabled && strength > 0f && depth > 0f && width > 0)
-                (resources.displayMetrics.density * 56 * strength).toInt().coerceIn(1, 256) else 0
-            val layerId = surface.layerId
-            if (layerId == appliedLayerId && radius == appliedRadius &&
-                (radius == 0 || (appliedBounds.left == left && appliedBounds.top == top &&
-                    appliedBounds.right == right && appliedBounds.bottom == surfaceBottom))) {
-                return@OnPreDrawListener true
-            }
-            // Keep the blur aligned with the panel in the same rendered frame.
-            SurfaceControl.Transaction().use { transaction ->
-                if (radius > 0) {
-                    transaction.setProgressiveBlurRegion(surface, left, top, right, surfaceBottom, radius)
-                } else transaction.setBlurRegions(surface, emptyArray())
-                root.applyTransactionOnDraw(transaction)
-            }
-            appliedLayerId = layerId
-            appliedRadius = radius
-            appliedBounds.set(left, top, right, surfaceBottom)
-        }
-        true
-    }
 
     fun configure(color: Int, voice: Boolean, bottomInset: Int) {
         if (this.color == color && this.voice == voice && this.bottomInset == bottomInset) return
@@ -426,22 +409,12 @@ private class ProgressiveBlur(context: Context) : View(context) {
         strength = value; invalidate()
     }
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        appliedLayerId = -1
-        appliedRadius = -1
-        observer = viewTreeObserver.also { it.addOnPreDrawListener(preDraw) }
-        manager.addCrossWindowBlurEnabledListener(context.mainExecutor, listener)
-        enabled = manager.isCrossWindowBlurEnabled
-    }
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        // The voice sheet owns its blue-to-cyan gradient in the same Compose layer as
-        // its text. SurfaceFlinger still supplies the progressively blurred backdrop.
+        // The voice sheet owns its blue-to-cyan gradient in the same Compose layer as its text.
         if (voice) return
         val bottom = (height - bottomInset).coerceAtLeast(0).toFloat()
-        val depth = minOf(bottom, resources.displayMetrics.density * if (voice) 300 else 280)
+        val depth = minOf(bottom, resources.displayMetrics.density * 280)
         if (depth <= 0f) return
         val top = bottom - depth
         val rgb = color and 0x00ffffff
@@ -453,14 +426,5 @@ private class ProgressiveBlur(context: Context) : View(context) {
             gradientTop = top; gradientBottom = bottom; gradientColor = rgb
         }
         canvas.drawRect(0f, top, width.toFloat(), bottom, tint)
-    }
-
-    override fun onDetachedFromWindow() {
-        manager.removeCrossWindowBlurEnabledListener(listener)
-        observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(preDraw); observer = null
-        viewRootImpl?.surfaceControl?.takeIf { it.isValid }?.let { surface ->
-            SurfaceControl.Transaction().use { it.setBlurRegions(surface, emptyArray()).apply() }
-        }
-        super.onDetachedFromWindow()
     }
 }

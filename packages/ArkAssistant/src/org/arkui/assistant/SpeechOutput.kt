@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +29,9 @@ internal class SpeechOutput(private val context: Context) {
     private var closed = false
     private var generation = 0
     private var pending: String? = null
+    private var segments = emptyList<String>()
+    private var submitted = 0
+    private var completed = 0
 
     fun read(index: Int, text: String) {
         if (closed || !available || text.isBlank()) return
@@ -70,31 +74,67 @@ internal class SpeechOutput(private val context: Context) {
             stop()
             return
         }
-        chunks.forEachIndexed { index, chunk ->
-            val suffix = if (index == chunks.lastIndex) "end" else index.toString()
-            if (output.speak(chunk, TextToSpeech.QUEUE_ADD, null, "$generation:$suffix")
+        segments = chunks
+        fillPlaybackQueue()
+    }
+
+    private fun fillPlaybackQueue() {
+        val output = engine ?: return
+        while (submitted < segments.size && submitted - completed < 2) {
+            val index = submitted
+            if (output.speak(segments[index], TextToSpeech.QUEUE_ADD, null, "$generation:$index")
                 != TextToSpeech.SUCCESS) {
                 fail()
                 return
             }
+            submitted++
         }
     }
 
     private val progress = object : UtteranceProgressListener() {
         override fun onStart(utteranceId: String) {}
         override fun onDone(utteranceId: String) {
-            main.post { if (utteranceId == "$generation:end") reading = null }
+            main.post {
+                if (utteranceId != "$generation:$completed" || completed >= submitted) return@post
+                completed++
+                if (completed == segments.size) {
+                    clearPlaybackQueue()
+                    reading = null
+                } else {
+                    // Keep the next segment queued while the current one plays.
+                    fillPlaybackQueue()
+                }
+            }
         }
-        override fun onError(utteranceId: String) {
-            main.post { if (utteranceId.startsWith("$generation:")) fail() }
+        override fun onError(utteranceId: String) =
+            onError(utteranceId, TextToSpeech.ERROR)
+
+        override fun onError(utteranceId: String, errorCode: Int) {
+            main.post {
+                if (utteranceId.startsWith("$generation:")) {
+                    Log.w("ArkAI", "Offline speech playback failed with TTS code $errorCode")
+                    fail()
+                }
+            }
+        }
+
+        override fun onStop(utteranceId: String, interrupted: Boolean) {
+            main.post { if (utteranceId.startsWith("$generation:")) stop() }
         }
     }
 
     fun stop() {
         generation++
         pending = null
+        clearPlaybackQueue()
         reading = null
         if (initialized) engine?.stop()
+    }
+
+    private fun clearPlaybackQueue() {
+        segments = emptyList()
+        submitted = 0
+        completed = 0
     }
 
     fun close() {
@@ -127,6 +167,16 @@ internal class SpeechOutput(private val context: Context) {
             }
             end = sentences.next()
         }
-        return chunks
+        if (chunks.size < 3) return chunks
+        val merged = mutableListOf(chunks.first(), chunks[1])
+        for (chunk in chunks.drop(2)) {
+            val last = merged.last()
+            if (last.length + 1 + chunk.length <= 140) {
+                merged[merged.lastIndex] = "$last $chunk"
+            } else {
+                merged.add(chunk)
+            }
+        }
+        return merged
     }
 }

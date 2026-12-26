@@ -2,6 +2,7 @@
 package org.arkui.assistant
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -67,6 +68,8 @@ data class AssistantConfig(
 }
 
 class ConfigStore(private val context: Context) {
+    private val meetingConsentKey = "meeting_cloud_consent_provider"
+    private val speechConsentKey = "speech_cloud_consent"
     private val prefs = context.getSharedPreferences("assistant", Context.MODE_PRIVATE)
     val enabled: Boolean
         get() = Settings.Secure.getInt(context.contentResolver, AssistantProtocol.ENABLED, 0) == 1
@@ -74,6 +77,37 @@ class ConfigStore(private val context: Context) {
     fun setEnabled(value: Boolean) {
         Settings.Secure.putInt(context.contentResolver, AssistantProtocol.ENABLED, if (value) 1 else 0)
     }
+
+    /** Whether the user confirmed the data-use notice shown when enabling ArkAI. */
+    fun privacyAcknowledged(): Boolean = prefs.getBoolean("privacy_ack", false)
+
+    fun acknowledgePrivacy() {
+        prefs.edit().putBoolean("privacy_ack", true).apply()
+    }
+
+    fun isMeetingCorrectionAllowed(provider: AiProvider = read().provider): Boolean =
+        enabled && prefs.getString(meetingConsentKey, null) == meetingScope(provider)
+
+    fun setMeetingCorrectionAllowed(allowed: Boolean) {
+        prefs.edit().apply {
+            if (allowed) putString(meetingConsentKey, meetingScope(read().provider))
+            else remove(meetingConsentKey)
+        }.apply()
+    }
+
+    fun observeMeetingSettings(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun stopObservingMeetingSettings(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun affectsMeetingConsent(key: String?): Boolean =
+        key == null || key in setOf(meetingConsentKey, "active_provider", "providers")
+
+    private fun meetingScope(provider: AiProvider): String =
+        "${provider.id}\n${provider.endpoint.trim().trimEnd('/')}"
 
     fun read(): AssistantConfig {
         val providers = readProviders()
@@ -135,8 +169,33 @@ class ConfigStore(private val context: Context) {
             .remove("endpoint").remove("model").remove("key").remove("background").commit())
     }
 
+    private fun speechScope(config: AssistantConfig): String =
+        "${config.speechEndpoint.trim().trimEnd('/')}\n${config.speechModel.trim()}"
+
+    fun isSpeechCloudAllowed(config: AssistantConfig): Boolean =
+        enabled && prefs.getString(speechConsentKey, null) == speechScope(config)
+
+    fun setSpeechCloudAllowed(config: AssistantConfig, allowed: Boolean): Boolean {
+        if (allowed && (!enabled || !config.speechValid() ||
+                speechScope(config) != speechScope(read()))) return false
+        return prefs.edit().apply {
+            if (allowed) putString(speechConsentKey, speechScope(config))
+            else remove(speechConsentKey)
+        }.commit()
+    }
+
+    fun observeSpeechConsent(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+
+    fun stopObservingSpeechConsent(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+
     fun saveSpeech(config: AssistantConfig) {
-        check(prefs.edit()
+        val current = read()
+        check(prefs.edit().apply {
+            if (speechScope(current) != speechScope(config) ||
+                current.speechKey.trim() != config.speechKey.trim()) remove(speechConsentKey)
+        }
             .putString("speech_endpoint", config.speechEndpoint.trim().trimEnd('/'))
             .putString("speech_model", config.speechModel.trim())
             .putString("speech_key", encrypt(config.speechKey.trim())).commit())

@@ -137,6 +137,21 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
     var testing by remember { mutableStateOf(false) }
     var remove by remember { mutableStateOf(requestRemove) }
     var blocked by remember { mutableStateOf(store.blockedApps()) }
+    var persona by remember { mutableStateOf(PersonaStore(activity).read()) }
+    var privacyDialog by remember { mutableStateOf(false) }
+    var meetingConsentDialog by remember { mutableStateOf(false) }
+    var speechConsentRequest by remember { mutableStateOf<AssistantConfig?>(null) }
+    var speechConsentRevision by remember { mutableStateOf(0) }
+    val speechCloudAllowed = remember(config, enabled, speechConsentRevision) {
+        store.isSpeechCloudAllowed(config)
+    }
+    var meetingConsentChanged by remember { mutableStateOf(0) }
+    val meetingConsent = remember(enabled, config.provider, meetingConsentChanged) {
+        store.isMeetingCorrectionAllowed(config.provider)
+    }
+    var showLicences by remember { mutableStateOf(false) }
+    val zh = activity.resources.configuration.locales[0].language == "zh"
+    val privacyTexts = remember(zh) { AssistantPrivacyTexts(zh) }
     val shortcutTitles = remember { linkedMapOf(
         AssistantInvocation.POWER to R.string.invoke_power,
         AssistantInvocation.POWER_DOUBLE_TAP to R.string.invoke_power_double_tap,
@@ -175,6 +190,12 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
             Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
         }
     }
+    fun enableAssistant() {
+        enabled = true
+        store.setEnabled(true)
+        if (activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+    }
     fun edit(field: String, current: String) { value = current; editing = field }
     fun test() {
         if (!config.valid()) { message = activity.getString(R.string.invalid_config); return }
@@ -196,8 +217,9 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.close))
                 }
-                Text(stringResource(when (page) { "apps" -> R.string.blocked_apps; "speech" -> R.string.voice_input;
-                    "providers" -> R.string.manage_providers; else -> R.string.settings }),
+                Text(if (page == "persona") PersonaText.of(activity, "Personality", "人格") else
+                    stringResource(when (page) { "apps" -> R.string.blocked_apps; "speech" -> R.string.voice_input;
+                        "providers" -> R.string.manage_providers; else -> R.string.settings }),
                     Modifier.weight(1f).padding(start = SettingsSpace.small1), style = MaterialTheme.typography.titleLarge)
             }
         }
@@ -210,6 +232,9 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
             if (selected == "apps") BlockedAppsScreen(activity, blocked, padding) { apps ->
                 blocked = apps; store.setBlockedApps(apps)
                 if (TaskState.current.running) activity.stopService(Intent(activity, AssistantService::class.java))
+            } else if (selected == "persona") PersonaScreen(padding, persona) { next ->
+                runCatching { persona = next; PersonaStore(activity).save(next) }
+                    .onFailure { Toast.makeText(activity, R.string.save_failed, Toast.LENGTH_LONG).show() }
             } else key(selected) { Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).imePadding()
                 .padding(bottom = 32.dp)) {
                 if (selected == "providers") ProvidersScreen(config) { save(it) }
@@ -218,12 +243,15 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                         override val title = activity.getString(R.string.enabled)
                         override val checked = { enabled }
                         override val onCheckedChange: (Boolean) -> Unit = { checked ->
-                                if (!checked || config.valid()) {
-                                    enabled = checked; store.setEnabled(checked)
-                                    if (!checked) activity.stopService(Intent(activity, AssistantService::class.java))
-                                    else if (activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-                                        activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-                                } else message = activity.getString(R.string.invalid_config)
+                            if (!checked) {
+                                enabled = false; store.setEnabled(false)
+                                activity.stopService(Intent(activity, AssistantService::class.java))
+                            } else if (!config.valid()) {
+                                message = activity.getString(R.string.invalid_config)
+                            } else if (!store.privacyAcknowledged()) {
+                                // First enable: show the data-use notice; confirm before switching on.
+                                privacyDialog = true
+                            } else enableAssistant()
                         }
                     })
                     Category(stringResource(R.string.provider)) {
@@ -243,6 +271,9 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                         })
                         SettingsCell(R.string.blocked_apps, activity.getString(R.string.blocked_count, blocked.size)) { page = "apps" }
                     }
+                    Category(PersonaText.of(activity, "Personalization", "个性化")) {
+                        LabeledCell(PersonaText.of(activity, "Personality", "人格"), PersonaText.summary(activity, persona)) { page = "persona" }
+                    }
                     Category(stringResource(R.string.invoke_methods)) {
                         shortcutTitles.forEach { (entry, title) ->
                             SettingsCell(title, stringResource(shortcutActions.getValue(shortcuts.getValue(entry)))) {
@@ -260,18 +291,62 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                                 activity.getString(R.string.app_name), android.graphics.drawable.Icon.createWithResource(activity, R.drawable.ic_assistant), activity.mainExecutor) { }
                         }
                     }
-                    Footer(stringResource(R.string.screen_disclosure))
+                    Category(privacyTexts.title) {
+                        SwitchPreference(object : SwitchPreferenceModel {
+                            override val title = activity.getString(R.string.meeting_cloud_title)
+                            override val summary = { activity.getString(R.string.meeting_cloud_summary) }
+                            override val checked = { meetingConsent }
+                            override val onCheckedChange: (Boolean) -> Unit = { checked ->
+                                if (checked) {
+                                    if (enabled && config.valid()) meetingConsentDialog = true
+                                    else android.widget.Toast.makeText(activity, R.string.meeting_cloud_unavailable,
+                                        android.widget.Toast.LENGTH_SHORT).show()
+                                } else {
+                                    store.setMeetingCorrectionAllowed(false)
+                                    meetingConsentChanged++
+                                }
+                            }
+                        })
+                        Column(Modifier.fillMaxWidth().padding(horizontal = SettingsSpace.small1, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            privacyTexts.notes.forEach { note ->
+                                Text(note, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    Category(privacyTexts.licencesTitle) {
+                        Preference(object : PreferenceModel {
+                            override val title = privacyTexts.viewLicences
+                            override val summary = { privacyTexts.viewLicencesSummary }
+                            override val onClick = { showLicences = true }
+                        })
+                    }
                 } else {
                     Category(stringResource(R.string.voice_system)) {
                         SettingsCell(R.string.microphone_permission, "") {
                             activity.requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 42)
                         }
                         SettingsCell(R.string.voice_system,
-                            activity.getString(if (SpeechRecognizer.isRecognitionAvailable(activity)) R.string.available else R.string.not_available)) {
+                            activity.getString(if (arkVoiceRecognizer(activity) != null ||
+                                SpeechRecognizer.isOnDeviceRecognitionAvailable(activity)) R.string.available
+                            else R.string.not_available)) {
                             activity.startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS))
                         }
                     }
                     Category(stringResource(R.string.voice_custom)) {
+                        SettingsCell(
+                            if (speechCloudAllowed) R.string.voice_cloud_revoke else R.string.voice_cloud_allow,
+                            activity.getString(if (speechCloudAllowed) R.string.voice_cloud_on else R.string.voice_cloud_off),
+                            enabled = speechCloudAllowed || (enabled && config.speechValid()),
+                        ) {
+                            if (speechCloudAllowed) {
+                                store.setSpeechCloudAllowed(config, false)
+                                speechConsentRevision++
+                            } else {
+                                speechConsentRequest = config
+                            }
+                        }
                         SettingsCell(R.string.speech_endpoint, config.speechEndpoint.ifBlank { activity.getString(R.string.not_configured) }) { edit("speech_endpoint", config.speechEndpoint) }
                         SettingsCell(R.string.model, config.speechModel) { edit("speech_model", config.speechModel) }
                         SettingsCell(R.string.api_key, activity.getString(if (config.speechKey.isBlank()) R.string.not_configured else R.string.key_saved)) { edit("speech_key", config.speechKey) }
@@ -350,6 +425,99 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
         title = { Text(stringResource(R.string.remove)) }, text = { Text(stringResource(R.string.remove_message)) },
         confirmButton = { TextButton(onClick = { activity.removeAssistant() }) { Text(stringResource(R.string.remove)) } },
         dismissButton = { TextButton(onClick = { remove = false }) { Text(stringResource(R.string.cancel)) } })
+    if (privacyDialog) AlertDialog(onDismissRequest = { privacyDialog = false },
+        icon = { Icon(Icons.Rounded.Lock, null) }, title = { Text(privacyTexts.title) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            privacyTexts.notes.forEach { note -> Text(note, style = MaterialTheme.typography.bodySmall) }
+        } },
+        confirmButton = { TextButton(onClick = {
+            privacyDialog = false; store.acknowledgePrivacy(); enableAssistant()
+        }) { Text(privacyTexts.agreeEnable) } },
+        dismissButton = { TextButton(onClick = { privacyDialog = false }) { Text(stringResource(R.string.cancel)) } })
+    speechConsentRequest?.let { request ->
+        AlertDialog(
+            onDismissRequest = { speechConsentRequest = null },
+            title = { Text(stringResource(R.string.voice_cloud_allow)) },
+            text = { Text(stringResource(R.string.voice_cloud_notice, request.speechEndpoint.trim())) },
+            confirmButton = { TextButton(onClick = {
+                if (!store.setSpeechCloudAllowed(request, true)) {
+                    Toast.makeText(activity, R.string.save_failed, Toast.LENGTH_SHORT).show()
+                }
+                speechConsentRevision++
+                speechConsentRequest = null
+            }) { Text(stringResource(R.string.voice_cloud_allow)) } },
+            dismissButton = { TextButton(onClick = { speechConsentRequest = null }) {
+                Text(stringResource(R.string.cancel))
+            } },
+        )
+    }
+    if (meetingConsentDialog) AlertDialog(
+        onDismissRequest = { meetingConsentDialog = false },
+        title = { Text(stringResource(R.string.meeting_cloud_title)) },
+        text = {
+            val provider = config.provider
+            val target = "${provider.name} · ${java.net.URI(provider.endpoint.trim()).host}"
+            Text(stringResource(R.string.meeting_cloud_notice, target))
+        },
+        confirmButton = { TextButton(onClick = {
+            store.setMeetingCorrectionAllowed(true)
+            meetingConsentChanged++
+            meetingConsentDialog = false
+        }) { Text(stringResource(R.string.meeting_cloud_allow)) } },
+        dismissButton = { TextButton(onClick = { meetingConsentDialog = false }) {
+            Text(stringResource(R.string.cancel))
+        } },
+    )
+    if (showLicences) AlertDialog(onDismissRequest = { showLicences = false },
+        icon = { Icon(Icons.Rounded.Info, null) }, title = { Text(privacyTexts.licencesTitle) },
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            privacyTexts.licences.forEach { entry -> Text(entry, style = MaterialTheme.typography.bodySmall) }
+        } },
+        confirmButton = { TextButton(onClick = { showLicences = false }) { Text(privacyTexts.close) } })
+}
+
+/** Data-use notice and open-source credits, kept in code so the rebuilt APK needs no new resources. */
+internal class AssistantPrivacyTexts(zh: Boolean) {
+    val title = if (zh) "数据与隐私" else "Data & privacy"
+    val notes: List<String> = if (zh) listOf(
+        "屏幕与输入：执行任务时，屏幕截图、你的输入和工具调用结果会发送给你选择的 AI 服务商。",
+        "笔记与转写：开启 ArkAI 后，Ark笔记 的会议转写文本会发送到该服务商做纠错与整理；点击星标会把笔记全文发送过去生成总结。",
+        "语音：转写 API 留空时使用系统语音识别；配置独立转写服务后，录音会发送给该服务。",
+        "密钥与直连：API Key 用 AndroidKeyStore 加密后仅保存在本机；请求直接发往你配置的 HTTPS 服务商，不经过 ArkUI 服务器；服务商对数据的处理适用其隐私政策。",
+        "我们不收集遥测或账户信息；日志只记录条数、字数和模型名，不记录正文与 Key。",
+        "关闭开关会停止全部语音与在线 AI 功能；可在“移除 ArkAI”中删除配置；请勿提交无权分享的敏感内容。"
+    ) else listOf(
+        "Screen and input: when a task runs, screen captures, your input and tool-call results are sent to the AI provider you chose.",
+        "Notes and transcripts: with ArkAI enabled, Ark笔记 meeting transcripts are sent to that provider for correction and merging; tapping the ArkAI star sends the whole note for summarising.",
+        "Voice: with the transcription API empty, system speech recognition is used; with a separate transcription service configured, recordings are sent to that service.",
+        "Keys and direct connection: API keys are encrypted with AndroidKeyStore and stay on this device; requests go directly to your HTTPS provider, not through an ArkUI server; the provider's own privacy policy applies to its processing.",
+        "We collect no telemetry and no account data; logs only record counts, character counts and model names, never text or keys.",
+        "Switching the main switch off stops all voice and online AI features; provider settings can be removed via Remove ArkAI; do not submit sensitive content you are not allowed to share."
+    )
+    val licencesTitle = if (zh) "开源许可" else "Open-source licences"
+    val viewLicences = if (zh) "第三方组件与模型署名" else "Third-party components and model credits"
+    val viewLicencesSummary = if (zh) "查看 ArkAI 使用的许可与署名" else "Licences and credits used by ArkAI"
+    val agreeEnable = if (zh) "同意并开启" else "Agree and enable"
+    val close = if (zh) "关闭" else "Close"
+    val licences: List<String> = if (zh) listOf(
+        "sherpa-onnx（JNI 运行时与 Kotlin 绑定）— Apache-2.0",
+        "ONNX Runtime（静态链接进 sherpa-onnx）— MIT，附第三方声明",
+        "eSpeak NG（静态包含于 sherpa-onnx JNI）— GPL-3.0；完整许可文本、对应源码与构建信息随 ROM 的 /product/etc/arkvoice 与系统“开源许可”页面提供",
+        "Streaming Zipformer bilingual zh-en 2023-02-20 — Apache-2.0（ArkVoice STT 模型）",
+        "Kokoro v1.1-zh — Apache-2.0；eSpeak NG 音素数据 — GPL-3.0（ArkVoice TTS 模型）",
+        "AndroidX / Jetpack Compose / Material3 / Kotlin / kotlinx.coroutines — Apache-2.0",
+        "ArkUI Project（ArkAssistant、ArkVoice 及 Ark笔记 修改部分）— Apache-2.0",
+        "详细第三方许可文本与模型署名：Ark笔记 设置 → 关于 → 开源 → 第三方许可；或系统设置 → 关于手机 → 法律信息 → 开源许可。"
+    ) else listOf(
+        "sherpa-onnx (JNI runtime and Kotlin bindings) — Apache-2.0",
+        "ONNX Runtime (statically linked into sherpa-onnx) — MIT, with third-party notices",
+        "eSpeak NG (statically included in the sherpa-onnx JNI library) — GPL-3.0; full licence text, corresponding source and build information ship in /product/etc/arkvoice and the system Open-source licences page",
+        "Streaming Zipformer bilingual zh-en 2023-02-20 — Apache-2.0 (ArkVoice STT model)",
+        "Kokoro v1.1-zh — Apache-2.0; eSpeak NG phonemizer data — GPL-3.0 (ArkVoice TTS model)",
+        "AndroidX / Jetpack Compose / Material3 / Kotlin / kotlinx.coroutines — Apache-2.0",
+        "ArkUI Project (ArkAssistant, ArkVoice and the Ark笔记 modifications) — Apache-2.0",
+        "Full third-party licences and model credits: Ark笔记 Settings → About → Open source → Third-party licenses, or system Settings → About phone → Legal information → Open-source licences."
+    )
 }
 
 @Composable

@@ -157,10 +157,16 @@ internal fun TaskConfirmation(host: AssistantOverlay) {
     if (confirmation != null) SideEffect { question = confirmation }
     PanelReveal(confirmation != null) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(question, style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = { host.command(AssistantService.APPROVE) }, Modifier.align(Alignment.End)) {
-                Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.continue_task))
+            Text(question, Modifier.heightIn(max = 144.dp).verticalScroll(rememberScrollState()),
+                style = MaterialTheme.typography.bodyMedium)
+            Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.TextButton(onClick = { host.command(AssistantService.STOP) }) {
+                    Text(stringResource(R.string.cancel))
+                }
+                Button(onClick = { host.command(AssistantService.APPROVE) }) {
+                    Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.continue_task))
+                }
             }
         }
     }

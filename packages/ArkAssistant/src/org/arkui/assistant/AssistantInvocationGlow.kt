@@ -4,16 +4,23 @@ package org.arkui.assistant
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.RuntimeShader
+import android.util.Log
+import android.view.Gravity
 import android.view.RoundedCorner
+import android.view.Surface
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.WindowManager.LayoutParams
 import android.view.animation.LinearInterpolator
 
-internal enum class AssistantInvocationEffect { AURORA, SCREEN, POWER }
+internal enum class AssistantInvocationEffect { EDGE, SCREEN, POWER }
 
 /** Keep invocation and listening surfaces in the same blue/cyan color family. */
 internal object AssistantGlowPalette {
@@ -23,27 +30,75 @@ internal object AssistantGlowPalette {
     val Violet = 0xff677fff.toInt()
 }
 
-/** A finite, decorative wake animation in the drawer's existing window. */
-internal class AssistantInvocationGlow(context: Context) : View(context) {
+/** A display-sized, transient surface above the system bars. It never receives input. */
+internal class AssistantWakeWindow(private val service: Context, displayContext: Context) {
+    private val context = displayContext.createWindowContext(LayoutParams.TYPE_SECURE_SYSTEM_OVERLAY, null)
+    private val manager = context.getSystemService(WindowManager::class.java)
+    private val glow = AssistantInvocationGlow(context, ::stop)
+    private var added = false
+    private val params = LayoutParams(
+        LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT,
+        LayoutParams.TYPE_SECURE_SYSTEM_OVERLAY,
+        LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_NOT_FOCUSABLE or
+            LayoutParams.FLAG_LAYOUT_IN_SCREEN or LayoutParams.FLAG_HARDWARE_ACCELERATED,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        title = "ArkAI wake perimeter"
+        gravity = Gravity.TOP or Gravity.LEFT
+        setFitInsetsTypes(0)
+        layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        // This app window crosses IWindowSession Binder. Keep its output channel
+        // allocated on Android 16; NOT_TOUCHABLE and NOT_FOCUSABLE prevent input.
+    }
+
+    fun play(effect: AssistantInvocationEffect) {
+        if (!ValueAnimator.areAnimatorsEnabled() ||
+            service.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            stop()
+            return
+        }
+        if (!added) {
+            try {
+                manager.addView(glow, params)
+                added = true
+            } catch (failure: WindowManager.BadTokenException) {
+                Log.w("ArkAI", "Could not attach wake perimeter", failure)
+                return
+            } catch (failure: WindowManager.InvalidDisplayException) {
+                Log.w("ArkAI", "Wake perimeter display unavailable", failure)
+                return
+            } catch (failure: SecurityException) {
+                Log.w("ArkAI", "Wake perimeter window permission unavailable", failure)
+                return
+            }
+        }
+        glow.play(effect)
+    }
+
+    fun stop() {
+        glow.stop()
+        if (!added) return
+        added = false
+        manager.removeViewImmediate(glow)
+    }
+
+    fun setVoiceReveal(value: Float) = glow.setVoiceReveal(value)
+}
+
+private class AssistantInvocationGlow(context: Context, private val onFinished: () -> Unit) : View(context) {
+    private val density = resources.displayMetrics.density
     private val shader = RuntimeShader(SHADER)
-    private val paint = Paint().apply { this.shader = this@AssistantInvocationGlow.shader }
-    private var animator: ValueAnimator? = null
-    private var pending: AssistantInvocationEffect? = null
-    private var activeEffect = AssistantInvocationEffect.AURORA
-    private var drawing = false
-    private var bottomInset = 0
-    private var voiceReveal = 0f
+    private val paint = Paint().apply { shader = this@AssistantInvocationGlow.shader }
     private var cornerRadius = 0f
+    private var voiceReveal = 0f
+    private var pending: AssistantInvocationEffect? = null
+    private var animator: ValueAnimator? = null
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        isClickable = false
-        isFocusable = false
-        val density = resources.displayMetrics.density
-        // The shader supplies the soft falloff directly, without a full-screen blur layer.
         shader.setFloatUniform("density", density)
+        shader.setFloatUniform("widthScale", WIDTH_SCALE)
         shader.setFloatUniform("corners", 0f, 0f, 0f, 0f)
-        shader.setFloatUniform("bottomInset", 0f)
         shader.setFloatUniform("voiceReveal", 0f)
         shader.setColorUniform("blue", AssistantGlowPalette.Blue)
         shader.setColorUniform("cyan", AssistantGlowPalette.Cyan)
@@ -52,9 +107,8 @@ internal class AssistantInvocationGlow(context: Context) : View(context) {
 
     fun play(effect: AssistantInvocationEffect) {
         stop()
-        if (!ValueAnimator.areAnimatorsEnabled()) return
         pending = effect
-        startWhenLaidOut()
+        if (isLaidOut && isAttachedToWindow) startWhenLaidOut()
     }
 
     fun stop() {
@@ -62,55 +116,56 @@ internal class AssistantInvocationGlow(context: Context) : View(context) {
         val previous = animator
         animator = null
         previous?.cancel()
-        drawing = false
-        invalidate()
     }
 
-    fun setPresentation(bottomInset: Int, voiceReveal: Float) {
-        if (this.bottomInset == bottomInset && this.voiceReveal == voiceReveal) return
-        this.bottomInset = bottomInset
-        this.voiceReveal = voiceReveal
-        shader.setFloatUniform("bottomInset", bottomInset.toFloat())
-        shader.setFloatUniform("voiceReveal", voiceReveal)
-        if (drawing) invalidate()
+    fun setVoiceReveal(value: Float) {
+        if (voiceReveal == value) return
+        voiceReveal = value
+        shader.setFloatUniform("voiceReveal", value)
+        if (animator != null) invalidate()
     }
 
     private fun startWhenLaidOut() {
         val effect = pending ?: return
         if (!isAttachedToWindow || width == 0 || height == 0) return
         pending = null
-        activeEffect = effect
-        drawing = true
-        shader.setFloatUniform("effect", when (effect) {
-            AssistantInvocationEffect.AURORA -> 0f
-            AssistantInvocationEffect.SCREEN -> 1f
-            AssistantInvocationEffect.POWER -> 2f
-        })
-        val durationMillis = when (effect) {
-            AssistantInvocationEffect.AURORA -> 2800L
-            AssistantInvocationEffect.SCREEN -> 3200L
-            AssistantInvocationEffect.POWER -> 3000L
+        when (effect) {
+            AssistantInvocationEffect.EDGE -> shader.setFloatUniform("origin", 0.32f, 1f)
+            AssistantInvocationEffect.SCREEN -> shader.setFloatUniform("origin", 0.50f, 1f)
+            AssistantInvocationEffect.POWER -> setPowerOrigin()
         }
-        shader.setFloatUniform("duration", durationMillis.toFloat() / 1000f)
-        shader.setFloatUniform("progress", 0f)
-        val animation = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = durationMillis
+        shader.setFloatUniform("phaseProgress", 0f, 0f)
+        val animation = ValueAnimator.ofFloat(0f, (SWEEP_MS + BREATH_MS).toFloat()).apply {
+            duration = SWEEP_MS + BREATH_MS
             interpolator = LinearInterpolator()
             addUpdateListener {
-                shader.setFloatUniform("progress", it.animatedValue as Float)
+                val elapsed = it.animatedValue as Float
+                shader.setFloatUniform("phaseProgress",
+                    (elapsed / SWEEP_MS).coerceIn(0f, 1f),
+                    ((elapsed - SWEEP_MS) / BREATH_MS).coerceIn(0f, 1f))
                 invalidate()
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     if (animator !== animation) return
                     animator = null
-                    drawing = false
-                    invalidate()
+                    onFinished()
                 }
             })
         }
         animator = animation
         animation.start()
+    }
+
+    private fun setPowerOrigin() {
+        // Approximate the K60 key position along its right edge in natural orientation.
+        val keyY = 0.38f
+        when (display?.rotation) {
+            Surface.ROTATION_90 -> shader.setFloatUniform("origin", keyY, 0f)
+            Surface.ROTATION_180 -> shader.setFloatUniform("origin", 0f, 1f - keyY)
+            Surface.ROTATION_270 -> shader.setFloatUniform("origin", 1f - keyY, 1f)
+            else -> shader.setFloatUniform("origin", 1f, keyY)
+        }
     }
 
     override fun onAttachedToWindow() {
@@ -120,47 +175,34 @@ internal class AssistantInvocationGlow(context: Context) : View(context) {
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
         shader.setFloatUniform("resolution", w.toFloat(), h.toFloat())
         startWhenLaidOut()
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
-        val topLeft = (insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0).toFloat()
-        val topRight = (insets.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius ?: 0).toFloat()
-        val bottomRight = (insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius ?: 0).toFloat()
-        val bottomLeft = (insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius ?: 0).toFloat()
-        cornerRadius = maxOf(topLeft, topRight, bottomRight, bottomLeft)
-        shader.setFloatUniform("corners", topLeft, topRight, bottomRight, bottomLeft)
-        if (drawing) invalidate()
+        val tl = (insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0).toFloat()
+        val tr = (insets.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius ?: 0).toFloat()
+        val br = (insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius ?: 0).toFloat()
+        val bl = (insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius ?: 0).toFloat()
+        cornerRadius = maxOf(tl, tr, br, bl)
+        shader.setFloatUniform("corners", tl, tr, br, bl)
+        if (animator != null) invalidate()
         return super.onApplyWindowInsets(insets)
     }
 
     override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        if (!drawing || !canvas.isHardwareAccelerated) return
+        if (animator == null || !canvas.isHardwareAccelerated) return
         val w = width.toFloat()
         val h = height.toFloat()
-        val density = resources.displayMetrics.density
-        if (activeEffect == AssistantInvocationEffect.AURORA) {
-            val bottom = h - bottomInset
-            val depth = minOf(h * 0.34f, 280f * density)
-            // Beyond this range the Gaussian lobes are below visible alpha precision.
-            val top = (bottom - depth * 2f).coerceAtLeast(0f)
-            val end = (bottom + depth).coerceAtMost(h)
-            if (end > top) canvas.drawRect(0f, top, w, end, paint)
-        } else {
-            // Draw four non-overlapping edge bands instead of shading transparent pixels
-            // in the center. Include rounded corners and the complete visible halo.
-            val band = cornerRadius + 72f * density
-            val x = minOf(band, w / 2f)
-            val y = minOf(band, h / 2f)
-            canvas.drawRect(0f, 0f, w, y, paint)
-            canvas.drawRect(0f, h - y, w, h, paint)
-            if (h > y * 2f) {
-                canvas.drawRect(0f, y, x, h - y, paint)
-                canvas.drawRect(w - x, y, w, h - y, paint)
-            }
+        // Leave the center unshaded. The four bands include the rounded corners.
+        val band = cornerRadius + 26f * density * WIDTH_SCALE
+        val x = minOf(band, w / 2f)
+        val y = minOf(band, h / 2f)
+        canvas.drawRect(0f, 0f, w, y, paint)
+        canvas.drawRect(0f, h - y, w, h, paint)
+        if (h > y * 2f) {
+            canvas.drawRect(0f, y, x, h - y, paint)
+            canvas.drawRect(w - x, y, w, h - y, paint)
         }
     }
 
@@ -170,81 +212,106 @@ internal class AssistantInvocationGlow(context: Context) : View(context) {
     }
 
     companion object {
-        // Premultiplied output lets the current app remain visible through both effects.
+        private const val WIDTH_SCALE = 2f
+        private const val SWEEP_MS = 720L
+        private const val BREATH_MS = 1_000L
+
+        // Measure the outline as four lines joined by quarter circles.
         private const val SHADER = """
             uniform float2 resolution;
             uniform float density;
+            uniform float widthScale;
             uniform float4 corners;
-            uniform float bottomInset;
-            uniform float effect;
-            uniform float progress;
-            uniform float duration;
+            uniform float2 origin;
+            uniform float2 phaseProgress;
             uniform float voiceReveal;
             layout(color) uniform half4 blue;
             layout(color) uniform half4 cyan;
             layout(color) uniform half4 violet;
 
-            float bell(float2 p, float2 center, float2 spread) {
-                float2 d = (p - center) / spread;
-                return exp(-dot(d, d) * 2.0);
+            float perimeterDistance(float2 coord) {
+                float2 halfSize = resolution * 0.5;
+                float2 p = coord - halfSize;
+                float r = p.x < 0.0 ? (p.y < 0.0 ? corners.x : corners.w)
+                    : (p.y < 0.0 ? corners.y : corners.z);
+                r = min(r, min(halfSize.x, halfSize.y));
+                float inset = 2.2 * density * widthScale;
+                float innerRadius = max(0.0, r - inset);
+                float2 q = abs(p) - halfSize + inset + innerRadius;
+                return abs(length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - innerRadius);
             }
 
-            float edgeDistance(float2 p) {
-                float2 halfSize = resolution * 0.5;
-                float radius = p.x < halfSize.x
-                    ? (p.y < halfSize.y ? corners.x : corners.w)
-                    : (p.y < halfSize.y ? corners.y : corners.z);
-                radius = min(radius, min(halfSize.x, halfSize.y));
-                float2 q = abs(p - halfSize) - halfSize + radius + density;
-                return abs(length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius);
+            float perimeterPhase(float2 p) {
+                float w = resolution.x;
+                float h = resolution.y;
+                float4 r = clamp(corners, 0.0, min(w, h) * 0.5);
+                float quarter = 1.5707963;
+                float top = w - r.x - r.y;
+                float trEnd = top + quarter * r.y;
+                float right = trEnd + h - r.y - r.z;
+                float brEnd = right + quarter * r.z;
+                float bottom = brEnd + w - r.z - r.w;
+                float blEnd = bottom + quarter * r.w;
+                float left = blEnd + h - r.w - r.x;
+                float total = left + quarter * r.x;
+
+                if (p.x > w - r.y && p.y < r.y) {
+                    float arc = atan(p.x - w + r.y, r.y - p.y);
+                    return (top + r.y * arc) / total;
+                }
+                if (p.x > w - r.z && p.y > h - r.z) {
+                    float arc = atan(p.y - h + r.z, p.x - w + r.z);
+                    return (right + r.z * arc) / total;
+                }
+                if (p.x < r.w && p.y > h - r.w) {
+                    float arc = atan(r.w - p.x, p.y - h + r.w);
+                    return (bottom + r.w * arc) / total;
+                }
+                if (p.x < r.x && p.y < r.x) {
+                    float arc = atan(r.x - p.y, r.x - p.x);
+                    return (left + r.x * arc) / total;
+                }
+
+                float nearest = min(min(p.y, h - p.y), min(p.x, w - p.x));
+                if (p.y == nearest) return clamp(p.x - r.x, 0.0, top) / total;
+                if (w - p.x == nearest) return (trEnd + clamp(p.y - r.y, 0.0, right - trEnd)) / total;
+                if (h - p.y == nearest) return (brEnd + clamp(w - r.z - p.x, 0.0, bottom - brEnd)) / total;
+                return (blEnd + clamp(h - r.w - p.y, 0.0, left - blEnd)) / total;
+            }
+
+            float wrappedDistance(float a, float b) {
+                return abs(fract(a - b + 0.5) - 0.5);
             }
 
             half4 main(float2 coord) {
-                float2 uv = coord / resolution;
-                // Keep the reveal responsive, hold the full glow, then fade for 1.1 seconds.
-                float time = progress * duration;
-                float enter = smoothstep(0.0, 0.16, time);
-                float leave = 1.0 - smoothstep(duration - 1.10, duration, time);
-                float envelope = enter * leave;
-                if (effect < 0.5) {
-                    // Lift the glow above the listening sheet and retain it during voice entry.
-                    float open = 1.0 - pow(1.0 - clamp(time / 0.65, 0.0, 1.0), 4.0);
-                    float depth = min(resolution.y * 0.34, 280.0 * density);
-                    float2 p = float2(uv.x, (resolution.y - bottomInset - coord.y) / depth);
-                    float drift = sin(progress * 5.0) * 0.06;
-                    float blueLight = bell(p, float2(0.27 + drift, 0.03 + open * 0.35),
-                        float2(0.12 + open * 0.44, 0.12 + open * 0.60));
-                    float violetLight = bell(p, float2(0.73 - drift, 0.03 + open * 0.22),
-                        float2(0.10 + open * 0.44, 0.08 + open * 0.52));
-                    float cyanLight = bell(p, float2(0.53 + drift, 0.16),
-                        float2(0.10 + open * 0.30, 0.08 + open * 0.30));
-                    float light = blueLight + violetLight * 0.35 + cyanLight * 0.65;
-                    float3 color = (blue.rgb * blueLight + violet.rgb * violetLight * 0.35
-                        + cyan.rgb * cyanLight * 0.65) / max(light, 0.001);
-                    float alpha = min(light * 0.50, 0.65) * envelope
-                        * (1.0 - voiceReveal * 0.40);
-                    return half4(color * alpha, alpha);
-                }
-
-                // Navigation starts at the bottom; power starts at the right-hand button edge.
-                float distance = edgeDistance(coord);
-                float front = 1.12 - smoothstep(0.0, 0.50, time) * 1.40;
-                float sweep = smoothstep(front - 0.12, front + 0.12, uv.y);
-                if (effect > 1.5) {
-                    float fromButton = abs(uv.y - 0.38) + (1.0 - uv.x) * 0.48;
-                    float reach = smoothstep(0.0, 0.65, time) * 1.30;
-                    sweep = 1.0 - smoothstep(reach - 0.10, reach + 0.06, fromButton);
-                }
-                // A wider, brighter core remains visible without an offscreen blur pass.
-                float coreDistance = distance / (7.0 * density);
-                float haloDistance = distance / (22.2 * density);
-                float core = exp(-0.5 * coreDistance * coreDistance) * 0.48;
-                float halo = exp(-0.5 * haloDistance * haloDistance) * 0.28;
-                float hue = 0.5 + 0.5 * sin(uv.x * 4.5 + uv.y * 5.0 - progress * 7.0);
-                float3 color = mix(blue.rgb, cyan.rgb, hue * 0.65);
-                color = mix(color, violet.rgb, (1.0 - uv.y) * 0.20);
-                float alpha = (halo + core) * sweep * envelope;
-                alpha *= 1.0 - voiceReveal * smoothstep(0.65, 1.0, uv.y) * 0.35;
+                float progress = phaseProgress.x;
+                float breath = phaseProgress.y;
+                float settled = smoothstep(0.76, 1.0, progress);
+                float phase = perimeterPhase(coord);
+                float start = perimeterPhase(origin * resolution);
+                float fromStart = wrappedDistance(phase, start);
+                float spread = smoothstep(0.03, 0.46, progress);
+                float reach = mix(0.025, 0.535, spread);
+                float coverage = 1.0 - smoothstep(reach - 0.016, reach + 0.012, fromStart);
+                float front = 1.0 - smoothstep(0.009, 0.075, abs(fromStart - reach));
+                float joined = smoothstep(0.44, 0.56, progress);
+                float lead = start + 0.49 + max(0.0, progress - 0.46) * 0.78;
+                float accent = mix(front, 1.0 - smoothstep(0.012, 0.17,
+                    wrappedDistance(phase, lead)), joined) * (1.0 - settled);
+                float echo = (1.0 - smoothstep(0.01, 0.14,
+                    wrappedDistance(phase, lead - 0.39))) * joined * (1.0 - settled);
+                float distance = perimeterDistance(coord) / (density * widthScale);
+                float rim = (1.0 - smoothstep(0.7, 3.7, distance)) *
+                    (0.53 + 0.40 * accent);
+                float halo = 0.30 * (1.0 - smoothstep(2.0, 23.0, distance)) *
+                    (0.40 + 0.60 * max(accent, echo));
+                float3 color = mix(blue.rgb, violet.rgb, echo * 0.80);
+                color = mix(color, cyan.rgb, accent * 0.88);
+                float pulse = 0.78 + 0.22 * cos(breath * 6.2831853);
+                float fade = smoothstep(0.0, 0.07, progress)
+                    * (1.0 - smoothstep(0.84, 1.0, breath));
+                float alpha = min(rim + halo, 0.94) * coverage * pulse * fade;
+                alpha *= 1.0 - voiceReveal * smoothstep(0.64, 1.0, coord.y / resolution.y) * 0.28;
                 return half4(color * alpha, alpha);
             }
         """

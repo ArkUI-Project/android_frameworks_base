@@ -14,12 +14,21 @@ internal class AiClient(private val config: AssistantConfig) {
 
     fun cancel() { cancelled = true; connection?.disconnect() }
 
-    fun complete(messages: JSONArray, tools: JSONArray?): JSONObject {
+    fun complete(
+        messages: JSONArray,
+        tools: JSONArray?,
+        maxTokens: Int = 1600,
+        thinking: String = "disabled",
+        readTimeoutMillis: Int = 60_000,
+        connectTimeoutMillis: Int = 15_000,
+        retries: Int = 2,
+    ): JSONObject {
         val body = JSONObject().put("model", config.model).put("messages", messages)
-            .put("max_tokens", 1600).put("stream", false)
+            .put("max_tokens", maxTokens).put("stream", false)
         if (tools != null && tools.length() > 0) body.put("tools", tools).put("tool_choice", "auto")
         if (URI(config.endpoint).host == "api.deepseek.com") {
-            body.put("thinking", JSONObject().put("type", "disabled"))
+            // "disabled" = no thinking; DeepSeek hybrid models also accept "enabled".
+            body.put("thinking", JSONObject().put("type", thinking))
         }
         var attempt = 0
         while (true) {
@@ -29,14 +38,14 @@ internal class AiClient(private val config: AssistantConfig) {
             try {
                 request.requestMethod = "POST"
                 request.instanceFollowRedirects = false
-                request.connectTimeout = 15000
-                request.readTimeout = 60000
+                request.connectTimeout = connectTimeoutMillis
+                request.readTimeout = readTimeoutMillis
                 request.doOutput = true
                 request.setRequestProperty("Content-Type", "application/json")
                 request.setRequestProperty("Authorization", "Bearer " + config.key)
                 request.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
                 val status = request.responseCode
-                if ((status == 429 || status == 502 || status == 503) && attempt++ < 2) {
+                if ((status == 429 || status == 502 || status == 503) && attempt++ < retries) {
                     Thread.sleep(1000L * attempt)
                     continue
                 }

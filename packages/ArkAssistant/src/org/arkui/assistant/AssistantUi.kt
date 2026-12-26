@@ -142,6 +142,11 @@ class AssistantPermissionActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
         overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        val voiceRequest = intent.getStringExtra(VOICE_REQUEST)
+        if (voiceRequest != null && voiceResult?.first != voiceRequest) {
+            finish()
+            return
+        }
         permission = if (intent.getBooleanExtra("notifications", false)) Manifest.permission.POST_NOTIFICATIONS else Manifest.permission.RECORD_AUDIO
         if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(permission), 1)
         else window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
@@ -154,8 +159,31 @@ class AssistantPermissionActivity : ComponentActivity() {
         super.onRequestPermissionsResult(code, permissions, grants)
         window.decorView.post { deliver(grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) }
     }
-    private fun deliver(granted: Boolean) { if (!delivered) { delivered = true; val callback = result; result = null; callback?.invoke(granted); finishAndRemoveTask() } }
-    companion object { internal var result: ((Boolean) -> Unit)? = null }
+    private fun deliver(granted: Boolean) {
+        if (delivered) return
+        delivered = true
+        val request = intent.getStringExtra(VOICE_REQUEST)
+        if (request != null) {
+            val pending = voiceResult?.takeIf { it.first == request }
+            if (pending == null) {
+                finish()
+                return
+            }
+            voiceResult = null
+            pending.second(granted)
+        } else {
+            val callback = result
+            result = null
+            callback?.invoke(granted)
+        }
+        finishAndRemoveTask()
+    }
+
+    companion object {
+        internal const val VOICE_REQUEST = "voice_permission_request"
+        internal var voiceResult: Pair<String, (Boolean) -> Unit>? = null
+        internal var result: ((Boolean) -> Unit)? = null
+    }
 }
 
 @Composable
@@ -171,8 +199,8 @@ internal fun AssistantDrawer(host: AssistantOverlay) {
     val context = LocalContext.current
     val task = TaskState.current
     val configured = host.configured
-    val voice = host.voice.state
-    val voiceShown = voice.active || voice.error.isNotBlank()
+    val voiceActive = host.voice.active
+    val voiceShown = host.voice.visible
     val voiceReveal = animateFloatAsState(if (voiceShown) 1f else 0f,
         tween(AssistantMotion.enter), label = "invocation to voice glow")
     val sheet = host.expanded && configured
@@ -188,8 +216,8 @@ internal fun AssistantDrawer(host: AssistantOverlay) {
         tween(AssistantMotion.expand, easing = AssistantMotion.spatial), label = "sheet top")
     val drag by animateFloatAsState(host.dragOffset, if (host.dragging) snap() else
         spring(dampingRatio = 0.85f, stiffness = 650f), label = "drawer drag")
-    LaunchedEffect(showComposer, voice.active, host.progress, host.textInput) {
-        host.setFocus(voice.active || (showComposer && host.textInput && !host.progress))
+    LaunchedEffect(showComposer, voiceActive, host.progress, host.textInput) {
+        host.setImeInputEnabled(showComposer && host.textInput && !host.progress && !voiceActive)
     }
     val keyboardInset = WindowInsets.ime.getBottom(LocalDensity.current)
     LaunchedEffect(host, backdropColor, voiceShown, keyboardInset, voiceReveal) {
@@ -457,8 +485,13 @@ private fun Composer(host: AssistantOverlay) {
 private fun ConversationPanel(host: AssistantOverlay) {
     val context = LocalContext.current
     val speech = remember(context) { SpeechOutput(context.applicationContext) }
-    DisposableEffect(speech) { onDispose { speech.close() } }
-    LaunchedEffect(host.voice.state.active) { if (host.voice.state.active) speech.stop() }
+    DisposableEffect(host, speech) {
+        host.stopSpeechOutput = speech::stop
+        onDispose {
+            host.stopSpeechOutput = null
+            speech.close()
+        }
+    }
     val messages = TaskState.messages
     val task = TaskState.current
     val initialCount = remember { messages.size }
@@ -531,8 +564,14 @@ private fun VoicePanel(host: AssistantOverlay) {
     val height by animateDpAsState(if (state.error.isNotBlank()) 248.dp else 216.dp,
         tween(AssistantMotion.expand, easing = AssistantMotion.spatial), label = "speech state height")
     var samples by remember { mutableStateOf(List(36) { 0f }) }
-    LaunchedEffect(state.active) {
-        while (state.active) { samples = (samples.drop(1) + host.voice.state.level); delay(70) }
+    val listening = current.active && !current.preparing && !current.transcribing
+    LaunchedEffect(listening) {
+        if (!listening) return@LaunchedEffect
+        samples = List(36) { 0f }
+        while (true) {
+            samples = samples.drop(1) + host.voice.state.level
+            delay(100)
+        }
     }
     Box(Modifier.fillMaxWidth().height(height)
         .drawWithCache {
@@ -557,14 +596,17 @@ private fun VoicePanel(host: AssistantOverlay) {
         .padding(horizontal = 28.dp).padding(bottom = if (state.error.isNotBlank()) 16.dp else 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         AnimatedContent(state.text.ifBlank { state.error.ifBlank { stringResource(when {
+            state.preparing -> R.string.voice_preparing
             state.transcribing -> R.string.voice_transcribing
+            state.cloud && host.voiceHeld -> R.string.voice_cloud_release
+            state.cloud -> R.string.voice_cloud_listening
             host.voiceHeld -> R.string.voice_release
             else -> R.string.voice_listening
         }) } },
             transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) },
             label = "speech transcription") { Text(it, color = primary, textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis) }
-        if (state.transcribing) CircularProgressIndicator(Modifier.size(24.dp), color = primary, strokeWidth = 2.dp)
+        if (state.preparing || state.transcribing) CircularProgressIndicator(Modifier.size(24.dp), color = primary, strokeWidth = 2.dp)
         else if (state.error.isBlank()) Canvas(Modifier.fillMaxWidth(0.68f).height(20.dp)
             .clickable(role = Role.Button, onClickLabel = stringResource(R.string.voice_done)) { host.voice.finish() }) {
             val gap = size.width / samples.size

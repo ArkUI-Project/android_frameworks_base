@@ -50,7 +50,7 @@ private fun ChoiceDialog(title: String, choices: List<Pair<String, String>>, sel
 }
 
 @Composable
-private fun ChoiceRow(title: String, selected: Boolean, select: () -> Unit,
+internal fun ChoiceRow(title: String, selected: Boolean, select: () -> Unit,
     subtitle: String = "", remove: (() -> Unit)? = null) {
     ListItem(modifier = Modifier.fillMaxWidth().selectable(selected = selected,
         role = Role.RadioButton, onClick = select),
