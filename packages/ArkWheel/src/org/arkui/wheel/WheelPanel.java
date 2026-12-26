@@ -57,6 +57,8 @@ final class WheelPanel extends FrameLayout {
     private final boolean left;
     private final Callback callback;
     private final List<Icon> icons = new ArrayList<>();
+    private final View scrim;
+    private final float dimAlpha;
     private final FrameLayout arcLayer;
     private final TextView label;
     private final OnBackInvokedCallback back = this::back;
@@ -89,6 +91,13 @@ final class WheelPanel extends FrameLayout {
         arcItems.add(new WheelCatalog.Item("more", c.getString(R.string.more), new Symbol(c, 0), null, 0));
         setFocusableInTouchMode(true); setClipChildren(false); setClipToPadding(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        dimAlpha = prefs.get(DIM, 12, 0, 50) / 100f;
+        scrim = new View(c);
+        scrim.setBackgroundColor(Color.BLACK);
+        scrim.setAlpha(0f);
+        scrim.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        if (dimAlpha <= 0f) scrim.setVisibility(GONE);
+        addView(scrim, new LayoutParams(-1, -1));
         arcLayer = new FrameLayout(c); arcLayer.setClipChildren(false); arcLayer.setClipToPadding(false);
         arcLayer.setElevation(dp(c, 24));
         addView(arcLayer, new LayoutParams(-1, -1));
@@ -129,11 +138,10 @@ final class WheelPanel extends FrameLayout {
         safe = windows.getCurrentWindowMetrics().getWindowInsets().getInsetsIgnoringVisibility(
                 WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
         params = new WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_DIM_BEHIND,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
         params.gravity = Gravity.TOP | Gravity.LEFT; params.setTitle("ArkWheel:panel"); params.setFitInsetsTypes(0);
         params.setSystemApplicationOverlay(true);
-        params.dimAmount = prefs.get(DIM, 12, 0, 50) / 100f;
         params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
         setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH);
         windows.addView(this, params); requestFocus();
@@ -143,7 +151,10 @@ final class WheelPanel extends FrameLayout {
             if (label.getBackground() != null) label.getBackground().setVisible(false, false);
             label.setTextColor(onSurface(getContext()));
             if (findOnBackInvokedDispatcher() != null) findOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
-            animateArc(true);
+            if (!closing) {
+                animateScrim(true);
+                animateArc(true);
+            }
         });
     }
     @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -163,6 +174,18 @@ final class WheelPanel extends FrameLayout {
     }
     private long duration(long ms) {
         return ValueAnimator.areAnimatorsEnabled() ? ms * prefs.get(ANIMATION, 100, 0, 200) / 100 : 0;
+    }
+    private void animateScrim(boolean opening) {
+        if (removed || dimAlpha <= 0f) return;
+        scrim.animate().cancel();
+        float target = opening ? dimAlpha : 0f;
+        long animDuration = duration(opening ? 220 : 160);
+        if (animDuration == 0) {
+            scrim.setAlpha(target);
+            return;
+        }
+        scrim.animate().alpha(target).setDuration(animDuration)
+                .setInterpolator(opening ? SCRIM_ENTER : EXIT_CRISP).start();
     }
     private void animateArc(boolean opening) {
         if (geometry == null || removed) return;
@@ -272,6 +295,7 @@ final class WheelPanel extends FrameLayout {
     private void restoreCancelledRelease() {
         removeCallbacks(closingAction); closingAction = null; cornerReleaseAllowed = null;
         closingTouchDownTime = -1; closing = false;
+        animateScrim(true);
         if (card != null) {
             card.animate().cancel(); card.setAlpha(1); card.setScaleX(1); card.setScaleY(1); card.setTranslationY(0);
         }
@@ -357,7 +381,7 @@ final class WheelPanel extends FrameLayout {
         card = new LinearLayout(c); card.setOrientation(LinearLayout.VERTICAL);
         card.setClipChildren(true); card.setClipToPadding(true);
         card.setPadding(dp(c, 18), dp(c, 14), dp(c, 18), dp(c, 14));
-        addView(card, 0, new LayoutParams(1, 1));
+        addView(card, 1, new LayoutParams(1, 1));
         applyFrostedSurface(card, surfaceLow(c), dp(c, 32), 36);
         LinearLayout header = new LinearLayout(c); header.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = text(c, c.getString(R.string.more), 22); title.setTypeface(null, Typeface.BOLD); title.setGravity(Gravity.CENTER_VERTICAL);
@@ -597,6 +621,7 @@ final class WheelPanel extends FrameLayout {
         if (closing || removed) return;
         closing = true; closingTouchDownTime = releaseDownTime; hover(-1);
         getContext().getSystemService(InputMethodManager.class).hideSoftInputFromWindow(getWindowToken(), 0);
+        animateScrim(false);
         if (arcVisible) animateArc(false);
         if (card != null) {
             card.animate().alpha(0f).scaleX(.93f).scaleY(.93f).translationY(dp(getContext(), 14))
@@ -622,6 +647,7 @@ final class WheelPanel extends FrameLayout {
         if (closingAction != null) removeCallbacks(closingAction);
         closingAction = null; cornerReleaseAllowed = null; closingTouchDownTime = -1;
         if (arcAnimator != null) { ValueAnimator old = arcAnimator; arcAnimator = null; old.cancel(); }
+        scrim.animate().cancel();
         label.animate().cancel();
         if (label.getBackground() != null) label.getBackground().setVisible(false, false);
         if (card != null) {

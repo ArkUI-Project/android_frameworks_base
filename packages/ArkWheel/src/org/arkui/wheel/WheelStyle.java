@@ -32,6 +32,7 @@ import com.android.internal.graphics.drawable.BackgroundBlurDrawable;
 final class WheelStyle {
     static final TimeInterpolator SPRING_EXPRESSIVE = springInterpolator(0.76f, 11.5f);
     static final TimeInterpolator SPRING_SNAPPY = springInterpolator(0.68f, 15.0f);
+    static final TimeInterpolator SCRIM_ENTER = new PathInterpolator(0f, 0f, 0.2f, 1f);
     static final TimeInterpolator EXIT_CRISP = new PathInterpolator(0.32f, 0f, 0.85f, 1f);
 
     static TimeInterpolator springInterpolator(float dampingRatio, float omega) {
