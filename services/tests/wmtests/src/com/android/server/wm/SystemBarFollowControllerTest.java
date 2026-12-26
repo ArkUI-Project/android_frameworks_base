@@ -66,7 +66,8 @@ public class SystemBarFollowControllerTest extends WindowTestsBase {
     public void testLateRecentsMotionCannotRestartRevokedStatusBar() {
         final SystemBarFollowController controller = new SystemBarFollowController(mWm);
         final var session = controller.new Session(1, 0, mDisplayContent,
-                false /* navigation */, false /* dark */, true /* recents */);
+                false /* navigation */, false /* dark */, true /* recents */,
+                true /* closing */, null /* statusTask */);
         session.revokeStatusBar(mTransaction);
         session.setStatusAnimating(true);
 
