@@ -507,6 +507,10 @@ public class PopUpWindowController {
     }
 
     void moveActivityTaskToBack(Task task, int reason) {
+        moveActivityTaskToBack(task, reason, 1.0f);
+    }
+
+    void moveActivityTaskToBack(Task task, int reason, float startAlpha) {
         synchronized (mAtmService.mGlobalLock) {
             if (PopUpSettingsConfig.getInstance().isHyperOsMode()) {
                 if (reason != MOVE_TO_BACK_TOUCH_OUTSIDE) moveHyperOsTaskToBack(task, reason);
@@ -516,28 +520,32 @@ public class PopUpWindowController {
                 Slog.d(TAG, "moveActivityTaskToBack, task=" + (task != null ? task : "null")
                         + ", reason=" + reasonToString(reason));
             }
-            if (task != null && task.mWindowContainerExt.getTaskWindowSurfaceInfo() != null) {
+            final Task rootTask = task != null ? task.getRootTask() : null;
+            if (rootTask != null && rootTask.isAttached()
+                    && rootTask.getWindowConfiguration().isPopUpWindowMode()
+                    && rootTask.mWindowContainerExt.getTaskWindowSurfaceInfo() != null) {
                 if (reason == MOVE_TO_BACK_TOUCH_OUTSIDE) {
-                    TopActivityRecorder.getInstance().removeMiniWindowTask(task);
+                    TopActivityRecorder.getInstance().removeMiniWindowTask(rootTask);
                 } else if (reason == MOVE_TO_BACK_FROM_LEAVE_BUTTON) {
-                    TopActivityRecorder.getInstance().removeMiniWindowTask(task);
-                    TopActivityRecorder.getInstance().removePinnedWindowTask(task);
+                    TopActivityRecorder.getInstance().removeMiniWindowTask(rootTask);
+                    TopActivityRecorder.getInstance().removePinnedWindowTask(rootTask);
                 }
-                final TaskWindowSurfaceInfo info = task.mWindowContainerExt.getTaskWindowSurfaceInfo();
+                final TaskWindowSurfaceInfo info = rootTask.mWindowContainerExt.getTaskWindowSurfaceInfo();
                 info.playExitAnimation(reason == MOVE_TO_BACK_FROM_LEAVE_BUTTON,
                         info.getWindowSurfaceRealScale(),
+                        startAlpha,
                         () -> {
                             synchronized (mAtmService.mGlobalLock) {
-                                if (task.mDisplayContent == null) {
-                                    task.mDisplayContent = mService.getDefaultDisplayContentLocked();
+                                if (rootTask.mDisplayContent == null) {
+                                    rootTask.mDisplayContent = mService.getDefaultDisplayContentLocked();
                                 }
                                 final Task fullTask = TopActivityRecorder.getInstance().getTopFullscreenTask();
                                 // Closing also works above Home, where no fullscreen app exists.
-                                task.setAlwaysOnTop(false);
-                                task.mDisplayContent.assignWindowLayers(true);
-                                moveActivityTaskToBackInner(task, fullTask);
+                                rootTask.setAlwaysOnTop(false);
+                                rootTask.mDisplayContent.assignWindowLayers(true);
+                                moveActivityTaskToBackInner(rootTask, fullTask);
                                 mHandler.postDelayed(()-> {
-                                    tryExitPopUpView(task, true, reason != MOVE_TO_BACK_NEW_MINI, reason != MOVE_TO_BACK_NEW_PIN);
+                                    tryExitPopUpView(rootTask, true, reason != MOVE_TO_BACK_NEW_MINI, reason != MOVE_TO_BACK_NEW_PIN);
                                 }, EXIT_POP_UP_DELAY);
                             }
                         }
@@ -1702,8 +1710,22 @@ public class PopUpWindowController {
     }
     void closeMiniWindow() {
         synchronized (mAtmService.mGlobalLock) {
-            final Task task = DimmerWindow.getInstance().getTask();
-            if (task != null) moveActivityTaskToBack(task, MOVE_TO_BACK_TOUCH_OUTSIDE);
+            closeMiniWindow(DimmerWindow.getInstance().getTask(), 1.0f);
+        }
+    }
+
+    void closeMiniWindow(Task task) {
+        closeMiniWindow(task, 1.0f);
+    }
+
+    void closeMiniWindow(Task task, float startAlpha) {
+        synchronized (mAtmService.mGlobalLock) {
+            final Task rootTask = task != null ? task.getRootTask() : null;
+            if (rootTask == null || !rootTask.isAttached()
+                    || !rootTask.getWindowConfiguration().isMiniExtWindowMode()) {
+                return;
+            }
+            moveActivityTaskToBack(rootTask, MOVE_TO_BACK_TOUCH_OUTSIDE, startAlpha);
         }
     }
 
@@ -1925,11 +1947,15 @@ public class PopUpWindowController {
                 return;
             }
 
-            final Rect dimmerBounds = DimmerWindow.getInstance().getBounds();
-            final boolean inMiniWindow = dimmerBounds != null && dimmerBounds.contains(x, y);
+            final TaskWindowSurfaceInfo surfaceInfo =
+                    miniTask.mWindowContainerExt.getTaskWindowSurfaceInfo();
+            final Rect miniBounds = surfaceInfo != null
+                    ? surfaceInfo.getTaskWindowSurfaceBounds()
+                    : DimmerWindow.getInstance().getBounds();
+            final boolean inMiniWindow = miniBounds != null && miniBounds.contains(x, y);
 
             if (DEBUG_POP_UP) {
-                Slog.d(TAG, "Touch at (" + x + "," + y + "), dimmerBounds=" + dimmerBounds +
+                Slog.d(TAG, "Touch at (" + x + "," + y + "), miniBounds=" + miniBounds +
                     ", inMiniWindow=" + inMiniWindow);
             }
 

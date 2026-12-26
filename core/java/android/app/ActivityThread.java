@@ -240,6 +240,8 @@ import android.window.WindowTokenClientController;
 import com.android.internal.R;
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
+import com.android.internal.arkui.CompatibilitySettings;
+import com.android.internal.arkui.LineageTraceHider;
 import com.android.internal.app.IVoiceInteractor;
 import com.android.internal.content.ReferrerIntent;
 import com.android.internal.os.ApplicationSharedMemory;
@@ -6383,10 +6385,20 @@ public final class ActivityThread extends ClientTransactionHandler
     }
 
     private void onCoreSettingsChange() {
+        updateLineageTraceHiderState();
         if (updateDebugViewAttributeState()) {
             // request all activities to relaunch for the changes to take place
             relaunchAllActivities(true /* preserveWindows */, "onCoreSettingsChange");
         }
+    }
+
+    private void updateLineageTraceHiderState() {
+        final Bundle defaultDeviceCoreSettings = getCoreSettingsForDefaultDeviceLocked();
+        final boolean hide = defaultDeviceCoreSettings.getInt(
+                CompatibilitySettings.HIDE_LINEAGE_TRACES, 0) == 1;
+        final ApplicationInfo appInfo =
+                mBoundApplication != null ? mBoundApplication.appInfo : null;
+        LineageTraceHider.updateForProcess(appInfo, hide);
     }
 
     private boolean updateDebugViewAttributeState() {
@@ -7968,6 +7980,7 @@ public final class ActivityThread extends ClientTransactionHandler
         DateFormat.set24HourTimePref(is24Hr);
 
         updateDebugViewAttributeState();
+        updateLineageTraceHiderState();
 
         StrictMode.initThreadDefaults(data.appInfo);
         StrictMode.initVmDefaults(data.appInfo);

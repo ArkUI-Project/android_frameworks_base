@@ -21,7 +21,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
@@ -34,6 +36,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,6 +47,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -462,6 +466,7 @@ private fun NumberButton(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CircleExpandable(
     color: Color,
@@ -473,18 +478,37 @@ private fun CircleExpandable(
     useModifierBasedImplementation: Boolean,
     content: @Composable (Expandable) -> Unit,
 ) {
+    val resolvedInteractionSource = interactionSource ?: remember { MutableInteractionSource() }
+    val isPressed by resolvedInteractionSource.collectIsPressedAsState()
+    val animatedCorner by
+        animateDpAsState(
+            targetValue = if (isPressed && onClick != null) 12.dp else FooterButtonHeight / 2,
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "FooterButtonCornerRadius",
+        )
+    val pressScale by
+        animateFloatAsState(
+            targetValue = if (isPressed && onClick != null) 0.93f else 1f,
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "FooterButtonPressScale",
+        )
     Expandable(
         color = color,
         contentColor = contentColor,
         borderStroke = borderStroke,
-        shape = CircleShape,
+        shape = RoundedCornerShape(animatedCorner),
         onClick = onClick,
-        interactionSource = interactionSource,
+        interactionSource = resolvedInteractionSource,
         modifier =
-            modifier.borderOnFocus(
-                color = MaterialTheme.colorScheme.secondary,
-                cornerSize = CornerSize(percent = 50),
-            ),
+            modifier
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .borderOnFocus(
+                    color = MaterialTheme.colorScheme.secondary,
+                    cornerSize = CornerSize(percent = 50),
+                ),
         useModifierBasedImplementation = useModifierBasedImplementation,
         content = content,
     )
@@ -594,17 +618,19 @@ private fun TextButtonContent(
 }
 
 /** Animate the width of this composable based on the incoming width constraints. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Modifier.animatedWidth(): Modifier {
     var targetWidth by remember { mutableIntStateOf(0) }
     var animatable by remember { mutableStateOf<Animatable<Int, AnimationVector1D>?>(null) }
     val scope = rememberCoroutineScope()
+    val widthSpec = MaterialTheme.motionScheme.fastSpatialSpec<Int>()
     return layout { measurable, constraints ->
         targetWidth = constraints.maxWidth
         val anim =
             animatable ?: Animatable(targetWidth, Int.VectorConverter).also { animatable = it }
         if (anim.targetValue != targetWidth) {
-            scope.launch { anim.animateTo(targetWidth) }
+            scope.launch { anim.animateTo(targetWidth, animationSpec = widthSpec) }
         }
         val newConstraints = constraints.copy(minWidth = anim.value, maxWidth = anim.value)
         val placeable = measurable.measure(newConstraints)

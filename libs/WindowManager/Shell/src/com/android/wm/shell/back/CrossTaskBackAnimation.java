@@ -1,4 +1,5 @@
 /*
+ * Modified by the ArkUI Project in 2026 for predictive back background cleanup.
  * Copyright (C) 2022 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -130,6 +131,8 @@ public class CrossTaskBackAnimation extends ShellBackAnimation {
             .setDampingRatio(1f);
     private final ProgressVelocityTracker mVelocityTracker = new ProgressVelocityTracker();
     private float mGestureProgress = 0f;
+    private ValueAnimator mPostCommitAnimator;
+    private SpringAnimation mPostCommitFlingAnimation;
 
     @Inject
     public CrossTaskBackAnimation(Context context, BackAnimationBackground background,
@@ -293,7 +296,24 @@ public class CrossTaskBackAnimation extends ShellBackAnimation {
         mTransaction.apply();
     }
 
+    private void cancelPostCommitAnimations() {
+        if (mPostCommitAnimator != null) {
+            final ValueAnimator anim = mPostCommitAnimator;
+            mPostCommitAnimator = null;
+            anim.cancel();
+        }
+        if (mPostCommitFlingAnimation != null) {
+            final SpringAnimation fling = mPostCommitFlingAnimation;
+            mPostCommitFlingAnimation = null;
+            fling.cancel();
+        }
+    }
+
     private void finishAnimation() {
+        cancelPostCommitAnimations();
+        if (mBackground != null) {
+            mBackground.resetStatusBarCustomization();
+        }
         if (mEnteringTarget != null) {
             mEnteringTarget.leash.release();
             mEnteringTarget = null;
@@ -347,12 +367,14 @@ public class CrossTaskBackAnimation extends ShellBackAnimation {
         // affects the scaling of the closing and/or opening task during post-commit
         float startVelocity = mGestureProgress < 0.1f
                 ? -DEFAULT_FLING_VELOCITY : -mVelocityTracker.calculateVelocity();
+        cancelPostCommitAnimations();
         SpringAnimation flingAnimation =
                 new SpringAnimation(mPostCommitFlingScale, SPRING_SCALE)
                 .setStartVelocity(Math.max(-MAX_FLING_VELOCITY, Math.min(0f, startVelocity)))
                 .setStartValue(SPRING_SCALE)
                 .setMinimumVisibleChange(0.1f)
                 .setSpring(mPostCommitFlingSpring);
+        mPostCommitFlingAnimation = flingAnimation;
         flingAnimation.start();
         // do an animation-frame immediately to prevent idle frame
         flingAnimation.doAnimationFrame(
@@ -366,8 +388,10 @@ public class CrossTaskBackAnimation extends ShellBackAnimation {
 
         ValueAnimator valueAnimator =
                 ValueAnimator.ofFloat(1f, 0f).setDuration(POST_ANIMATION_DURATION_MS);
+        mPostCommitAnimator = valueAnimator;
         valueAnimator.setInterpolator(mPostAnimationInterpolator);
         valueAnimator.addUpdateListener(animation -> {
+            if (mPostCommitAnimator != animation) return;
             float progress = animation.getAnimatedFraction();
             updatePostCommitEnteringAnimation(progress);
             updatePostCommitClosingAnimation(progress);
@@ -380,6 +404,8 @@ public class CrossTaskBackAnimation extends ShellBackAnimation {
         valueAnimator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
+                if (mPostCommitAnimator != animation) return;
+                mPostCommitAnimator = null;
                 mBackground.resetStatusBarCustomization();
                 finishAnimation();
             }
@@ -440,6 +466,11 @@ public class CrossTaskBackAnimation extends ShellBackAnimation {
 
             startBackAnimation();
             mFinishCallback = finishedCallback;
+        }
+
+        @Override
+        public void onAnimationCancelled() {
+            finishAnimation();
         }
     }
 }

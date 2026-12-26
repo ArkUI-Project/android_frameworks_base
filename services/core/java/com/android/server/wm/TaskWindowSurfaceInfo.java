@@ -982,12 +982,17 @@ class TaskWindowSurfaceInfo {
 
     void playExitAnimation(boolean isFromLeaveButton, float startScale,
             PopUpAnimationController.OnAnimationEndCallback callback) {
+        playExitAnimation(isFromLeaveButton, startScale, 1.0f, callback);
+    }
+
+    void playExitAnimation(boolean isFromLeaveButton, float startScale, float startAlpha,
+            PopUpAnimationController.OnAnimationEndCallback callback) {
         if (isHyperOs()) {
             mHyperOsClosing = true;
             mHyperOsCloseGeneration++;
         }
         mPopUpAnimationController.playExitAnimation(
-                isFromLeaveButton, startScale, callback);
+                isFromLeaveButton, startScale, startAlpha, callback);
     }
 
     void resizeWindowWithAnimation(Point startPos, Point endPos, int boundWidth,

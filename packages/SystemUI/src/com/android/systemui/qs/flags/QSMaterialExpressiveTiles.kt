@@ -25,10 +25,10 @@ object QSMaterialExpressiveTiles {
     /** The aconfig flag name */
     const val FLAG_NAME = Flags.FLAG_QS_MATERIAL_EXPRESSIVE_TILES
 
-    /** Is the tooltip enabled */
+    /** Always enable Material 3 Expressive connected button-group tiles in ArkUI. */
     @JvmStatic
     inline val isEnabled
-        get() = Flags.qsMaterialExpressiveTiles()
+        get() = true
 
     /**
      * Called to ensure code is only run when the flag is enabled. This protects users from the

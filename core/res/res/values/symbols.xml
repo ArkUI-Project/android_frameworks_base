@@ -4291,6 +4291,7 @@
   <java-symbol type="array" name="config_batteryPackageTypeService" />
 
   <java-symbol type="string" name="popup_window_default_title" />
+  <java-symbol type="drawable" name="popup_background_material" />
   <java-symbol type="bool" name="config_showAreaUpdateInfoSettings" />
   <java-symbol type="layout" name="shutdown_dialog" />
   <java-symbol type="bool" name="config_showSysuiShutdown" />

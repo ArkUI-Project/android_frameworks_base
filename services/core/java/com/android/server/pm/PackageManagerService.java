@@ -257,6 +257,7 @@ import com.android.server.utils.Watched;
 import com.android.server.utils.WatchedArrayMap;
 import com.android.server.utils.WatchedSparseBooleanArray;
 import com.android.server.utils.WatchedSparseIntArray;
+import com.android.internal.arkui.LineageTraceHider;
 import com.android.server.utils.Watcher;
 
 import com.nvidia.NvAppProfileService;
@@ -5490,9 +5491,19 @@ public class PackageManagerService implements PackageSender, TestUtilityService 
         @Override
         public @NonNull ParceledListSlice<FeatureInfo> getSystemAvailableFeatures() {
             // allow instant applications
+            final boolean hideLineage = AppCompatibilityPolicy.shouldHideLineageTraces(
+                    Binder.getCallingUid(), snapshotComputer());
             ArrayList<FeatureInfo> res;
             res = new ArrayList<>(mAvailableFeatures.size() + 1);
-            res.addAll(mAvailableFeatures.values());
+            if (hideLineage) {
+                for (FeatureInfo feat : mAvailableFeatures.values()) {
+                    if (feat != null && !LineageTraceHider.isHiddenFeature(feat.name)) {
+                        res.add(feat);
+                    }
+                }
+            } else {
+                res.addAll(mAvailableFeatures.values());
+            }
             final FeatureInfo fi = new FeatureInfo();
             fi.reqGlEsVersion = SystemProperties.getInt("ro.opengles.version",
                     FeatureInfo.GL_ES_VERSION_UNDEFINED);

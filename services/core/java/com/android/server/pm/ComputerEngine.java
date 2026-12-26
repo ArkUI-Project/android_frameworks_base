@@ -128,6 +128,7 @@ import android.util.Xml;
 import android.util.proto.ProtoOutputStream;
 
 import com.android.internal.annotations.VisibleForTesting;
+import com.android.internal.arkui.LineageTraceHider;
 import com.android.internal.pm.pkg.component.ParsedActivity;
 import com.android.internal.pm.pkg.component.ParsedInstrumentation;
 import com.android.internal.pm.pkg.component.ParsedIntentInfo;
@@ -2653,6 +2654,10 @@ public class ComputerEngine implements Computer {
             return !mInstantAppRegistry.isInstantAccessGranted(
                     userId, UserHandle.getAppId(callingUid), ps.getAppId());
         }
+        if (LineageTraceHider.isHiddenPackage(ps.getPackageName())
+                && AppCompatibilityPolicy.shouldHideLineageTraces(callingUid, this)) {
+            return true;
+        }
         int appId = UserHandle.getAppId(callingUid);
         final SettingBase callingPs = mSettings.getSettingBase(appId);
         return mAppsFilter.shouldFilterApplication(this, callingUid, callingPs, ps, userId);
@@ -3884,6 +3889,8 @@ public class ComputerEngine implements Computer {
                         || mContext.checkCallingOrSelfPermission(
                         Manifest.permission.ACCESS_SHARED_LIBRARIES) == PERMISSION_GRANTED;
 
+        final boolean hideLineage = AppCompatibilityPolicy.shouldHideLineageTraces(
+                callingUid, this);
         final WatchedArrayMap<String, WatchedLongSparseArray<SharedLibraryInfo>> sharedLibraries =
                 getSharedLibraries();
         List<SharedLibraryInfo> result = null;
@@ -3897,6 +3904,9 @@ public class ComputerEngine implements Computer {
             final int versionCount = versionedLib.size();
             for (int j = 0; j < versionCount; j++) {
                 SharedLibraryInfo libInfo = versionedLib.valueAt(j);
+                if (hideLineage && LineageTraceHider.isHiddenSharedLibrary(libInfo.getName())) {
+                    continue;
+                }
                 if (!canSeeStaticAndSdkLibraries && (libInfo.isStatic() || libInfo.isSdk())) {
                     break;
                 }
@@ -4176,6 +4186,8 @@ public class ComputerEngine implements Computer {
     @Override
     public ArrayMap<String, String> getSystemSharedLibraryNamesAndPaths() {
         // allow instant applications
+        final boolean hideLineage = AppCompatibilityPolicy.shouldHideLineageTraces(
+                Binder.getCallingUid(), this);
         final WatchedArrayMap<String, WatchedLongSparseArray<SharedLibraryInfo>> sharedLibraries =
                 getSharedLibraries();
         final ArrayMap<String, String> libs = new ArrayMap<>();
@@ -4188,6 +4200,10 @@ public class ComputerEngine implements Computer {
             final int versionCount = versionedLib.size();
             for (int j = 0; j < versionCount; j++) {
                 SharedLibraryInfo libraryInfo = versionedLib.valueAt(j);
+                if (hideLineage
+                        && LineageTraceHider.isHiddenSharedLibrary(libraryInfo.getName())) {
+                    continue;
+                }
                 if (!libraryInfo.isStatic()) {
                     libs.put(libraryInfo.getName(), libraryInfo.getPath());
                     break;

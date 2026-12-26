@@ -18,9 +18,9 @@ package com.android.systemui.qs.panels.ui.viewmodel
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
-import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.android.compose.animation.Bounceable
@@ -59,30 +59,34 @@ class BounceableTileViewModel : Bounceable {
         animatableTextBounceScale.animateBounce(SCALE_BOUNCE_AT_REST, TEXT_BOUNCE_SCALE)
     }
 
-    /** Animates from [valueAtRest] to [targetValue] and back to [valueAtRest]. */
+    /** Animates from [valueAtRest] to [targetValue] and springs back to [valueAtRest]. */
     private suspend fun <T, V : AnimationVector> Animatable<T, V>.animateBounce(
         valueAtRest: T,
         targetValue: T,
     ) {
         animateTo(
+            targetValue,
+            animationSpec =
+                spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessHigh,
+                ),
+        )
+        animateTo(
             valueAtRest,
             animationSpec =
-                keyframes {
-                    durationMillis = BOUNCE_DURATION_MILLIS
-                    targetValue at BOUNCE_DURATION_MILLIS / 2 using BounceStartEasing
-                    valueAtRest at BOUNCE_DURATION_MILLIS using BounceEndEasing
-                },
+                spring(
+                    dampingRatio = 0.56f,
+                    stiffness = Spring.StiffnessMedium,
+                ),
         )
     }
 
     private companion object {
         val BounceSize = 8.dp
-        val BounceStartEasing = CubicBezierEasing(.05f, 0f, 0f, 1f)
-        val BounceEndEasing = CubicBezierEasing(1f, 0f, .95f, 1f)
         val ContainerBounceAtRest = 0.dp
-        const val ICON_BOUNCE_SCALE = 1.1f
-        const val TEXT_BOUNCE_SCALE = 1.06f
+        const val ICON_BOUNCE_SCALE = 1.14f
+        const val TEXT_BOUNCE_SCALE = 1.07f
         const val SCALE_BOUNCE_AT_REST = 1f
-        const val BOUNCE_DURATION_MILLIS = 167 * 2
     }
 }

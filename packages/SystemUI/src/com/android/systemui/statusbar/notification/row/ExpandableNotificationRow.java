@@ -1810,10 +1810,10 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
             }
             boolean isTransparent = usesTransparentBackground();
             if (isColorized) {
-                // For colorized notifications, use a color that matches the tint color at 90% alpha
-                // when the row is transparent.
+                // For colorized notifications, keep a high-fill glass tint over per-card blur
+                // when transparent so colorized notifications remain vivid and readable.
                 color = ColorUtils.setAlphaComponent(
-                        color, (int) (0xFF * (isTransparent ? 0.9f : 1)));
+                        color, (int) (0xFF * (isTransparent ? 0.88f : 1)));
             } else {
                 // For non-colorized notifications, use the semi-transparent normal color token
                 // when the row is transparent, and the opaque color token otherwise.
@@ -4990,11 +4990,10 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
 
     @Override
     protected boolean usesTransparentBackground() {
-        // Row background should be opaque when it's displayed as a heads-up notification or
-        // displayed on keyguard.
-        // Also, for an unpinned HUN on the unlocked shade, the row bg should be transparent.
+        // Per-card BackgroundBlurDrawable renders real frosted glass blur on lockscreen and
+        // heads-up notifications as well as in the shade, so keep the high-fill glass surface
+        // consistent whenever blur is supported.
         return super.usesTransparentBackground()
-                && !mustStayOnScreen()
                 && !(isChildInGroup() && !mNotificationParent.usesTransparentBackground())
                 && !mHeadsupDisappearRunning;
     }

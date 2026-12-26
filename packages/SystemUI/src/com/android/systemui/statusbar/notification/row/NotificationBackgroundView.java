@@ -21,7 +21,10 @@ import static com.android.systemui.util.ColorUtilKt.hexColorString;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
@@ -32,19 +35,24 @@ import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.util.AttributeSet;
 import android.view.View;
+import android.view.ViewParent;
+import android.view.ViewRootImpl;
+import android.view.ViewTreeObserver;
+import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.android.internal.graphics.drawable.BackgroundBlurDrawable;
 import com.android.internal.util.ContrastColorUtil;
 import com.android.systemui.Dumpable;
-import com.android.systemui.common.shared.colors.SurfaceEffectColors;
 import com.android.systemui.res.R;
 import com.android.systemui.statusbar.notification.shared.NotificationAddXOnHoverToDismiss;
 import com.android.systemui.util.DrawableDumpKt;
 
 import java.io.PrintWriter;
 import java.util.Arrays;
+import java.util.function.Consumer;
 
 /**
  * A view that can be used for both the dimmed and normal background of an notification.
@@ -77,8 +85,38 @@ public class NotificationBackgroundView extends View implements Dumpable,
     private final int convexR = 9;
     private final int concaveR = 22;
 
+    private static final float GLASS_BLUR_RADIUS_DP = 28f;
+    private static final float GLASS_RIM_STROKE_DP = 0.75f;
+    private static final int GLASS_RIM_COLOR_LIGHT = 0x80FFFFFF;
+    private static final int GLASS_RIM_COLOR_DARK = 0x24FFFFFF;
+
     // True only if the dismiss button is visible.
     private boolean mDrawDismissButtonCutout = false;
+
+    @Nullable private BackgroundBlurDrawable mBlurDrawable;
+    private final int mGlassBlurRadiusPx;
+    private final Paint mGlassRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path mGlassRimPath = new Path();
+    private final Rect mReusableBounds = new Rect();
+    private int mGlassRimColor;
+    private boolean mBlurSupported = true;
+    private boolean mCrossWindowBlurEnabled;
+    private boolean mAggregatedVisible;
+    private boolean mPreDrawRegistered;
+    private boolean mBlurClippedOut;
+    private int mLastBlurAlpha = -1;
+    private final Consumer<Boolean> mCrossWindowBlurListener = enabled -> {
+        mCrossWindowBlurEnabled = Boolean.TRUE.equals(enabled);
+        if (!mCrossWindowBlurEnabled) {
+            hideBlurDrawable();
+        }
+        updatePreDrawRegistration();
+        invalidate();
+    };
+    private final ViewTreeObserver.OnPreDrawListener mPreDrawListener = () -> {
+        syncBlurAlphaFromHierarchy();
+        return true;
+    };
 
     public NotificationBackgroundView(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -88,12 +126,191 @@ public class NotificationBackgroundView extends View implements Dumpable,
         mDarkColoredStatefulColors = getResources().getColorStateList(
                 R.color.notification_state_color_dark);
         if (notificationRowTransparency()) {
-            mNormalColor = SurfaceEffectColors.surfaceEffect1(getContext());
+            mNormalColor = ActivatableNotificationView.resolveGlassNormalColor(getContext());
         } else  {
             mNormalColor = mContext.getColor(
                     com.android.internal.R.color.materialColorSurfaceContainerHigh);
         }
         mFocusOverlayStroke = getResources().getDimension(R.dimen.notification_focus_stroke_width);
+        final float density = getResources().getDisplayMetrics().density;
+        mGlassBlurRadiusPx = Math.max(1, Math.round(GLASS_BLUR_RADIUS_DP * density));
+        mGlassRimPaint.setStyle(Paint.Style.STROKE);
+        mGlassRimPaint.setStrokeWidth(Math.max(1f, GLASS_RIM_STROKE_DP * density));
+        updateGlassRimColor();
+    }
+
+    private void updateGlassRimColor() {
+        final boolean isNight = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        mGlassRimColor = isNight ? GLASS_RIM_COLOR_DARK : GLASS_RIM_COLOR_LIGHT;
+    }
+
+    public void setBlurSupported(boolean supported) {
+        if (mBlurSupported == supported) {
+            return;
+        }
+        mBlurSupported = supported;
+        if (!mBlurSupported) {
+            hideBlurDrawable();
+        }
+        updatePreDrawRegistration();
+        invalidate();
+    }
+
+    public void updateBlurAlpha() {
+        syncBlurAlphaFromHierarchy();
+    }
+
+    @Override
+    protected void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (notificationRowTransparency()) {
+            mNormalColor = ActivatableNotificationView.resolveGlassNormalColor(getContext());
+        }
+        updateGlassRimColor();
+        invalidate();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        mAggregatedVisible = isShown();
+        final WindowManager wm = mContext.getSystemService(WindowManager.class);
+        if (wm != null) {
+            mCrossWindowBlurEnabled = wm.isCrossWindowBlurEnabled();
+            wm.addCrossWindowBlurEnabledListener(mCrossWindowBlurListener);
+        } else {
+            mCrossWindowBlurEnabled = false;
+        }
+        final ViewRootImpl viewRoot = getViewRootImpl();
+        if (viewRoot != null && notificationRowTransparency()) {
+            mBlurDrawable = viewRoot.createBackgroundBlurDrawable();
+            if (mBlurDrawable != null) {
+                mBlurDrawable.setBlurRadius(mGlassBlurRadiusPx);
+                mBlurDrawable.setColor(Color.TRANSPARENT);
+                mBlurDrawable.setAlpha(0);
+                mBlurDrawable.setVisible(false, false);
+                mLastBlurAlpha = 0;
+            }
+        }
+        updatePreDrawRegistration();
+        invalidate();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        removePreDrawListener();
+        final WindowManager wm = mContext.getSystemService(WindowManager.class);
+        if (wm != null) {
+            wm.removeCrossWindowBlurEnabledListener(mCrossWindowBlurListener);
+        }
+        if (mBlurDrawable != null) {
+            mBlurDrawable.setVisible(false, false);
+            mBlurDrawable.setAlpha(0);
+            mBlurDrawable = null;
+        }
+        mLastBlurAlpha = -1;
+        mAggregatedVisible = false;
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    public void onVisibilityAggregated(boolean isVisible) {
+        super.onVisibilityAggregated(isVisible);
+        mAggregatedVisible = isVisible;
+        if (!isVisible) {
+            hideBlurDrawable();
+            removePreDrawListener();
+        } else {
+            updatePreDrawRegistration();
+            invalidate();
+        }
+    }
+
+    private boolean isGlassBlurActive() {
+        if (mBlurDrawable == null || !mAggregatedVisible || !mBlurSupported
+                || !mCrossWindowBlurEnabled || mExpandAnimationRunning || mDrawableAlpha <= 0
+                || !notificationRowTransparency()) {
+            return false;
+        }
+        final int tintAlpha = Color.alpha(mTintColor);
+        return tintAlpha > 0 && tintAlpha < 255;
+    }
+
+    private void hideBlurDrawable() {
+        if (mBlurDrawable != null) {
+            if (mLastBlurAlpha != 0) {
+                mBlurDrawable.setAlpha(0);
+                mLastBlurAlpha = 0;
+            }
+            if (mBlurDrawable.isVisible()) {
+                mBlurDrawable.setVisible(false, false);
+            }
+        }
+    }
+
+    private float computeEffectiveAlpha() {
+        float alpha = (mDrawableAlpha / 255f) * getAlpha();
+        if (alpha <= 0.005f) {
+            return 0f;
+        }
+        ViewParent parent = getParent();
+        while (parent instanceof View view) {
+            if (view.getVisibility() != VISIBLE) {
+                return 0f;
+            }
+            alpha *= view.getAlpha();
+            if (alpha <= 0.005f) {
+                return 0f;
+            }
+            parent = view.getParent();
+        }
+        return alpha;
+    }
+
+    private void syncBlurAlphaFromHierarchy() {
+        if (!isGlassBlurActive() || mBlurClippedOut) {
+            hideBlurDrawable();
+            return;
+        }
+        final int alphaInt = Math.round(computeEffectiveAlpha() * 255f);
+        if (alphaInt <= 1) {
+            hideBlurDrawable();
+            return;
+        }
+        if (!mBlurDrawable.isVisible()) {
+            invalidate();
+            return;
+        }
+        if (mLastBlurAlpha != alphaInt) {
+            mBlurDrawable.setAlpha(alphaInt);
+            mLastBlurAlpha = alphaInt;
+        }
+    }
+
+    private void updatePreDrawRegistration() {
+        if (isAttachedToWindow() && mAggregatedVisible && mBlurDrawable != null
+                && mBlurSupported && mCrossWindowBlurEnabled && notificationRowTransparency()) {
+            if (!mPreDrawRegistered) {
+                final ViewTreeObserver vto = getViewTreeObserver();
+                if (vto.isAlive()) {
+                    vto.addOnPreDrawListener(mPreDrawListener);
+                    mPreDrawRegistered = true;
+                }
+            }
+        } else {
+            removePreDrawListener();
+        }
+    }
+
+    private void removePreDrawListener() {
+        if (mPreDrawRegistered) {
+            final ViewTreeObserver vto = getViewTreeObserver();
+            if (vto.isAlive()) {
+                vto.removeOnPreDrawListener(mPreDrawListener);
+            }
+            mPreDrawRegistered = false;
+        }
     }
 
     @Override
@@ -120,7 +337,10 @@ public class NotificationBackgroundView extends View implements Dumpable,
             }
 
             if (!NotificationAddXOnHoverToDismiss.isEnabled()) {
+                computeBoundsInto(mReusableBounds);
+                drawGlassBlur(canvas, mReusableBounds, clipTop, clipBottomAmount);
                 draw(canvas, mBackground);
+                drawGlassRim(canvas, mReusableBounds);
                 canvas.restore();
                 return;
             }
@@ -134,13 +354,119 @@ public class NotificationBackgroundView extends View implements Dumpable,
                 canvas.clipPath(calculateDismissButtonCutoutPath(backgroundBounds));
             }
 
+            if (backgroundBounds != null) {
+                drawGlassBlur(canvas, backgroundBounds, clipTop, clipBottomAmount);
+            }
+
             if (mBackground != null) {
                 mBackground.setBounds(backgroundBounds);
                 mBackground.draw(canvas);
             }
 
+            if (backgroundBounds != null) {
+                drawGlassRim(canvas, backgroundBounds);
+            }
+
             canvas.restore();
+        } else {
+            mBlurClippedOut = true;
+            hideBlurDrawable();
         }
+    }
+
+    private void computeBoundsInto(Rect outBounds) {
+        int top = 0;
+        int bottom = getActualHeight();
+        if (mBottomIsRounded
+                && mBottomAmountClips
+                && !mExpandAnimationRunning) {
+            bottom -= Math.max(mClipBottomAmount, mBottomOverlap);
+        }
+
+        final boolean alignedToRight = isAlignedToRight();
+        final int width = getWidth();
+        final int actualWidth = getActualWidth();
+
+        int left = alignedToRight ? width - actualWidth : 0;
+        int right = alignedToRight ? width : actualWidth;
+
+        if (mExpandAnimationRunning) {
+            // Horizontally center this background view inside of the container
+            left = (int) ((width - actualWidth) / 2.0f);
+            right = (int) (left + actualWidth);
+        }
+        outBounds.set(left, top, right, bottom);
+    }
+
+    private void drawGlassBlur(Canvas canvas, Rect bgBounds, float clipTop, int clipBottomAmount) {
+        if (!isGlassBlurActive()) {
+            hideBlurDrawable();
+            return;
+        }
+
+        final int visibleTop = Math.max(bgBounds.top, (int) Math.ceil(clipTop));
+        final int visibleBottom = Math.min(bgBounds.bottom, getActualHeight() - clipBottomAmount);
+        final int visibleWidth = bgBounds.right - bgBounds.left;
+        final int visibleHeight = visibleBottom - visibleTop;
+        if (visibleWidth <= 0 || visibleHeight <= 0) {
+            mBlurClippedOut = true;
+            hideBlurDrawable();
+            return;
+        }
+        mBlurClippedOut = false;
+
+        final int alphaInt = Math.round(computeEffectiveAlpha() * 255f);
+        if (alphaInt <= 1) {
+            hideBlurDrawable();
+            return;
+        }
+
+        final int topClipDelta = visibleTop - bgBounds.top;
+        final int bottomClipDelta = bgBounds.bottom - visibleBottom;
+        final float maxR = Math.min(visibleWidth, visibleHeight) * 0.5f;
+        final float topR = Math.min(
+                topClipDelta > 0 ? Math.max(0f, mCornerRadii[0] - topClipDelta) : mCornerRadii[0],
+                maxR);
+        final float bottomR = Math.min(
+                bottomClipDelta > 0
+                        ? Math.max(0f, mCornerRadii[4] - bottomClipDelta) : mCornerRadii[4],
+                maxR);
+
+        mBlurDrawable.setBounds(bgBounds.left, visibleTop, bgBounds.right, visibleBottom);
+        mBlurDrawable.setCornerRadius(topR, topR, bottomR, bottomR);
+        if (mLastBlurAlpha != alphaInt) {
+            mBlurDrawable.setAlpha(alphaInt);
+            mLastBlurAlpha = alphaInt;
+        }
+        if (!mBlurDrawable.isVisible()) {
+            mBlurDrawable.setVisible(true, false);
+        }
+        mBlurDrawable.draw(canvas);
+    }
+
+    private void drawGlassRim(Canvas canvas, Rect bgBounds) {
+        if (!isGlassBlurActive() || bgBounds.width() <= 0 || bgBounds.height() <= 0) {
+            return;
+        }
+        final int baseRimAlpha = Color.alpha(mGlassRimColor);
+        final int scaledAlpha = (baseRimAlpha * mDrawableAlpha) / 255;
+        if (scaledAlpha <= 0) {
+            return;
+        }
+        final float inset = mGlassRimPaint.getStrokeWidth() * 0.5f;
+        if (bgBounds.width() <= inset * 2f || bgBounds.height() <= inset * 2f) {
+            return;
+        }
+        mGlassRimPaint.setColor((mGlassRimColor & 0x00FFFFFF) | (scaledAlpha << 24));
+        mGlassRimPath.reset();
+        mGlassRimPath.addRoundRect(
+                bgBounds.left + inset,
+                bgBounds.top + inset,
+                bgBounds.right - inset,
+                bgBounds.bottom - inset,
+                mCornerRadii,
+                Path.Direction.CW);
+        canvas.drawPath(mGlassRimPath, mGlassRimPaint);
     }
 
     private Path calculateDismissButtonCutoutPath(Rect backgroundBounds) {
@@ -310,6 +636,9 @@ public class NotificationBackgroundView extends View implements Dumpable,
         }
         mTintColor = tintColor;
         setStatefulColors();
+        if (!isGlassBlurActive()) {
+            hideBlurDrawable();
+        }
         invalidate();
     }
 
@@ -318,6 +647,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
             return;
         }
         mActualHeight = actualHeight;
+        mBlurClippedOut = false;
         invalidate();
     }
 
@@ -345,6 +675,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
 
     public void setClipTopAmount(int clipTopAmount) {
         mClipTopAmount = clipTopAmount;
+        mBlurClippedOut = false;
         invalidate();
     }
 
@@ -356,6 +687,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
      */
     public void setTopOverlap(int topOverlap) {
         mTopOverlap = topOverlap;
+        mBlurClippedOut = false;
         invalidate();
     }
 
@@ -367,11 +699,13 @@ public class NotificationBackgroundView extends View implements Dumpable,
      */
     public void setBottomOverlap(int bottomOverlap) {
         mBottomOverlap = bottomOverlap;
+        mBlurClippedOut = false;
         invalidate();
     }
 
     public void setClipBottomAmount(int clipBottomAmount) {
         mClipBottomAmount = clipBottomAmount;
+        mBlurClippedOut = false;
         invalidate();
     }
 
@@ -404,6 +738,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
             return;
         }
         mBackground.setAlpha(drawableAlpha);
+        updateBlurAlpha();
     }
 
     /**
@@ -476,7 +811,9 @@ public class NotificationBackgroundView extends View implements Dumpable,
             // spot during animation anyways.
             gradientDrawable.setAntiAlias(!running);
         }
-        if (!mExpandAnimationRunning) {
+        if (mExpandAnimationRunning) {
+            hideBlurDrawable();
+        } else {
             setDrawableAlpha(mDrawableAlpha);
         }
         invalidate();

@@ -52,6 +52,8 @@ class PopUpViewTransitionAnimationRunner {
             SurfaceControl.Transaction endT, Runnable runnable) {
         final List<PopUpViewTransitionAnimationAdapter> adapters = createAnimationAdapters(info, startT);
         final ValueAnimator valueAnimator = ValueAnimator.ofFloat(0.0f, 1.0f);
+        // Spec durations are already scaled by mTransitionAnimationScaleSetting.
+        valueAnimator.overrideDurationScale(1.0f);
         long maxDurationHint = 0;
         if (!adapters.isEmpty()) {
             for (PopUpViewTransitionAnimationAdapter adapter : adapters) {

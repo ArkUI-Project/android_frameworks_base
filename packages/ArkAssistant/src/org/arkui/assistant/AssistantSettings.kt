@@ -22,13 +22,6 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -129,6 +122,7 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
     val store = remember { ConfigStore(activity) }
     var config by remember { mutableStateOf(store.read()) }
     var enabled by remember { mutableStateOf(store.enabled) }
+    var useDrawerGlow by remember { mutableStateOf(store.useDrawerWakeGlow()) }
     val rootPage = if (speechOnly) "speech" else "main"
     var page by remember { mutableStateOf(rootPage) }
     var editing by remember { mutableStateOf("") }
@@ -212,9 +206,14 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
         topBar = {
             Row(Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 72.dp)
                 .padding(horizontal = SettingsSpace.small1), verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalIconButton(onClick = { if (page == rootPage) activity.finish() else page = rootPage },
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
+                FilledTonalIconButton(
+                    onClick = { if (page == rootPage) activity.finish() else page = rootPage },
+                    shapes = IconButtonDefaults.shapes(),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                ) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.close))
                 }
                 Text(if (page == "persona") PersonaText.of(activity, "Personality", "人格") else
@@ -224,11 +223,8 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
             }
         }
     ) { padding ->
-        AnimatedContent(page, transitionSpec = {
-            val direction = if (targetState == "main") -1 else 1
-            (fadeIn(tween(180)) + slideInHorizontally(tween(220)) { direction * it / 8 }) togetherWith
-                (fadeOut(tween(100)) + slideOutHorizontally(tween(180)) { -direction * it / 12 })
-        }, label = "settings page") { selected ->
+        key(page) {
+            val selected = page
             if (selected == "apps") BlockedAppsScreen(activity, blocked, padding) { apps ->
                 blocked = apps; store.setBlockedApps(apps)
                 if (TaskState.current.running) activity.stopService(Intent(activity, AssistantService::class.java))
@@ -275,6 +271,15 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                         LabeledCell(PersonaText.of(activity, "Personality", "人格"), PersonaText.summary(activity, persona)) { page = "persona" }
                     }
                     Category(stringResource(R.string.invoke_methods)) {
+                        SwitchPreference(object : SwitchPreferenceModel {
+                            override val title = activity.getString(R.string.invoke_drawer_glow)
+                            override val summary = { activity.getString(R.string.invoke_drawer_glow_summary) }
+                            override val checked = { useDrawerGlow }
+                            override val onCheckedChange: (Boolean) -> Unit = { value ->
+                                useDrawerGlow = value
+                                store.setUseDrawerWakeGlow(value)
+                            }
+                        })
                         shortcutTitles.forEach { (entry, title) ->
                             SettingsCell(title, stringResource(shortcutActions.getValue(shortcuts.getValue(entry)))) {
                                 shortcutEditing = entry
@@ -315,6 +320,7 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                             }
                         }
                     }
+                    Footer(stringResource(R.string.screen_disclosure))
                     Category(privacyTexts.licencesTitle) {
                         Preference(object : PreferenceModel {
                             override val title = privacyTexts.viewLicences
@@ -358,6 +364,7 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
     }
     shortcutEditing?.let { entry ->
         AlertDialog(onDismissRequest = { shortcutEditing = null },
+            shape = RoundedCornerShape(28.dp),
             title = { Text(stringResource(shortcutTitles.getValue(entry))) },
             text = { Column {
                 if (entry == AssistantInvocation.POWER_DOUBLE_TAP) {
@@ -380,7 +387,7 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                         leadingContent = { RadioButton(selected = shortcuts[entry] == action, onClick = null) })
                 }
             } },
-            confirmButton = { TextButton(onClick = { shortcutEditing = null }) { Text(stringResource(R.string.cancel)) } })
+            confirmButton = { TextButton(onClick = { shortcutEditing = null }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
     }
     if (editing == "provider_picker") {
         ProviderPicker(config, { editing = "" }) { id -> save(config.copy(providerId = id)); editing = "" }
@@ -391,7 +398,8 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
     } else if (editing == "steps") {
         var unlimited by remember { mutableStateOf(config.steps == 0) }
         var steps by remember { mutableStateOf(if (config.steps == 0) 12f else config.steps.toFloat()) }
-        AlertDialog(onDismissRequest = { editing = "" }, icon = { Icon(Icons.Rounded.Route, null) }, title = { Text(stringResource(R.string.step_limit)) },
+        AlertDialog(onDismissRequest = { editing = "" }, shape = RoundedCornerShape(28.dp),
+            icon = { Icon(Icons.Rounded.Route, null) }, title = { Text(stringResource(R.string.step_limit)) },
             text = { Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.unlimited_steps), Modifier.weight(1f))
@@ -401,30 +409,34 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                     Text(steps.toInt().toString(), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
                     Slider(steps, { steps = it }, valueRange = 4f..30f, steps = 25)
                 }
-            } }, confirmButton = { TextButton(onClick = { save(config.copy(steps = if (unlimited) 0 else steps.toInt())); editing = "" }) { Text(stringResource(R.string.save)) } },
-            dismissButton = { TextButton(onClick = { editing = "" }) { Text(stringResource(R.string.cancel)) } })
+            } }, confirmButton = { Button(onClick = { save(config.copy(steps = if (unlimited) 0 else steps.toInt())); editing = "" }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.save)) } },
+            dismissButton = { TextButton(onClick = { editing = "" }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
     } else if (editing.isNotBlank()) {
         val secret = editing == "speech_key"
         var reveal by remember(editing) { mutableStateOf(false) }
         val label = when (editing) { "speech_endpoint" -> R.string.speech_endpoint;
             "speech_model" -> R.string.model; else -> R.string.api_key }
-        AlertDialog(onDismissRequest = { editing = "" }, icon = { Icon(if (secret) Icons.Rounded.Key else Icons.Rounded.Tune, null) },
+        AlertDialog(onDismissRequest = { editing = "" }, shape = RoundedCornerShape(28.dp),
+            icon = { Icon(if (secret) Icons.Rounded.Key else Icons.Rounded.Tune, null) },
             properties = DialogProperties(securePolicy = if (secret) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),
             title = { Text(stringResource(label)) }, text = {
                 OutlinedTextField(value, { value = it.take(4096) }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp),
                     visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
                     keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else if (editing.endsWith("endpoint")) KeyboardType.Uri else KeyboardType.Text),
-                    trailingIcon = { if (secret) IconButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, stringResource(R.string.show_key)) } })
-            }, confirmButton = { TextButton(onClick = {
+                    trailingIcon = { if (secret) IconButton(onClick = { reveal = !reveal }, shapes = IconButtonDefaults.shapes()) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, stringResource(R.string.show_key)) } })
+            }, confirmButton = { Button(onClick = {
                 save(when (editing) { "speech_endpoint" -> config.copy(speechEndpoint = value.trim());
                     "speech_model" -> config.copy(speechModel = value.trim()); else -> config.copy(speechKey = value.trim()) })
                 editing = ""
-            }) { Text(stringResource(R.string.save)) } }, dismissButton = { TextButton(onClick = { editing = "" }) { Text(stringResource(R.string.cancel)) } })
+            }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.save)) } },
+            dismissButton = { TextButton(onClick = { editing = "" }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
     }
-    if (remove) AlertDialog(onDismissRequest = { remove = false }, icon = { Icon(Icons.Rounded.DeleteOutline, null) },
+    if (remove) AlertDialog(onDismissRequest = { remove = false }, shape = RoundedCornerShape(28.dp),
+        icon = { Icon(Icons.Rounded.DeleteOutline, null) },
         title = { Text(stringResource(R.string.remove)) }, text = { Text(stringResource(R.string.remove_message)) },
-        confirmButton = { TextButton(onClick = { activity.removeAssistant() }) { Text(stringResource(R.string.remove)) } },
-        dismissButton = { TextButton(onClick = { remove = false }) { Text(stringResource(R.string.cancel)) } })
+        confirmButton = { Button(onClick = { activity.removeAssistant() }, shapes = ButtonDefaults.shapes(),
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)) { Text(stringResource(R.string.remove)) } },
+        dismissButton = { TextButton(onClick = { remove = false }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
     if (privacyDialog) AlertDialog(onDismissRequest = { privacyDialog = false },
         icon = { Icon(Icons.Rounded.Lock, null) }, title = { Text(privacyTexts.title) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {

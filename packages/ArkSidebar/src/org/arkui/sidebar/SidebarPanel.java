@@ -4,25 +4,24 @@ package org.arkui.sidebar;
 import static com.android.internal.arkui.SidebarContract.*;
 import static org.arkui.sidebar.SidebarStyle.*;
 
+import android.animation.ValueAnimator;
 import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Insets;
-import android.graphics.Outline;
 import android.text.Editable;
-import android.text.TextWatcher;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
-import android.view.ViewOutlineProvider;
+import android.view.ViewConfiguration;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.view.animation.OvershootInterpolator;
-import android.view.animation.PathInterpolator;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -35,6 +34,8 @@ import android.window.OnBackInvokedDispatcher;
 
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+
+import com.android.internal.graphics.ColorUtils;
 
 import java.util.List;
 import java.util.function.Consumer;
@@ -55,7 +56,8 @@ final class SidebarPanel {
     private final float touchY;
     private final Dialog dialog;
     private final FrameLayout root;
-    private final LinearLayout rail, drawer;
+    private final RailContainer rail;
+    private final LinearLayout drawer, icons;
     private final Glyph gridButton;
     private EditText appSearch;
     private RecyclerView appGrid;
@@ -95,13 +97,12 @@ final class SidebarPanel {
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN) close();
             return true;
         });
-        rail = new LinearLayout(c);
+        rail = new RailContainer(c);
         rail.setOrientation(LinearLayout.VERTICAL);
         rail.setPadding(dp(c, 7), dp(c, 10), dp(c, 7), dp(c, 10));
         rail.setClipChildren(true);
         rail.setClipToPadding(true);
         rail.setGravity(Gravity.CENTER_HORIZONTAL);
-        rail.setOnTouchListener((v, e) -> true);
         drawer = new LinearLayout(c);
         drawer.setOrientation(LinearLayout.VERTICAL);
         drawer.setPadding(dp(c, 16), dp(c, 16), dp(c, 16), dp(c, 8));
@@ -117,7 +118,7 @@ final class SidebarPanel {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setClipChildren(true);
         scroll.setClipToPadding(true);
-        LinearLayout icons = new LinearLayout(c);
+        icons = new LinearLayout(c);
         icons.setOrientation(LinearLayout.VERTICAL);
         icons.setGravity(Gravity.CENTER_HORIZONTAL);
         for (AppCatalog.App app : pinned) {
@@ -129,13 +130,14 @@ final class SidebarPanel {
         scroll.addView(icons);
         rail.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         View divider = new View(c);
-        divider.setBackgroundColor(c.getColor(com.android.internal.R.color.materialColorOutlineVariant));
+        divider.setBackgroundColor(ColorUtils.setAlphaComponent(outlineVariant(c), 120));
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(c, 26), dp(c, 1));
         dlp.topMargin = dp(c, 5); dlp.bottomMargin = dp(c, 5);
         rail.addView(divider, dlp);
         int buttonSize = railWidth - rail.getPaddingLeft() - rail.getPaddingRight();
         gridButton = new Glyph(c, Glyph.GRID, c.getString(R.string.all_apps));
         gridButton.setBackground(buttonBackground(c, secondaryContainer(c), buttonSize / 2f));
+        attachPressSpring(gridButton);
         gridButton.setOnClickListener(v -> { if (expanded) collapse(); else showApps(); });
         rail.addView(gridButton, new LinearLayout.LayoutParams(buttonSize, buttonSize));
         root.setOnApplyWindowInsetsListener((v, wi) -> {
@@ -156,7 +158,13 @@ final class SidebarPanel {
             return true;
         });
         dialog.setOnDismissListener(d -> {
+            rail.cancelDragTracking();
             rail.animate().cancel(); drawer.animate().cancel();
+            gridButton.cancelMorph(); gridButton.animate().cancel();
+            if (appGrid != null) appGrid.animate().cancel();
+            for (int i = 0; i < icons.getChildCount(); i++) {
+                icons.getChildAt(i).animate().cancel();
+            }
             if (rail.getBackground() != null) rail.getBackground().setVisible(false, false);
             if (drawer.getBackground() != null) drawer.getBackground().setVisible(false, false);
             onClosed.run();
@@ -166,6 +174,7 @@ final class SidebarPanel {
     void show() {
         dialog.show();
         dialog.getWindow().setLayout(-1, -1);
+        root.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH);
         dialog.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                 () -> { if (expanded) collapse(); else close(); });
@@ -174,15 +183,58 @@ final class SidebarPanel {
             layout(); applySurface(rail);
             rail.setPivotX(left ? 0 : railWidth);
             rail.setPivotY(Math.max(0, Math.min(panelHeight, touchY - rail.getY())));
-            rail.setScaleX(.16f); rail.setScaleY(.06f); rail.setAlpha(.2f);
-            rail.animate().scaleX(1).scaleY(1).alpha(1).setDuration(duration(390))
-                    .setInterpolator(new OvershootInterpolator(.45f)).start();
+            long dur = duration(320);
+            if (dur > 0) {
+                float slideFrom = left ? -railWidth * 0.78f : railWidth * 0.78f;
+                rail.setTranslationX(slideFrom);
+                rail.setScaleX(0.90f);
+                rail.setScaleY(0.94f);
+                rail.setAlpha(0f);
+                rail.animate().translationX(0f).scaleX(1f).scaleY(1f).alpha(1f)
+                        .setDuration(dur).setInterpolator(SPRING_EXPRESSIVE).start();
+                animateRailItems();
+            } else {
+                rail.setTranslationX(0f);
+                rail.setScaleX(1f);
+                rail.setScaleY(1f);
+                rail.setAlpha(1f);
+            }
             if (prefs.enabled(HAPTICS)) rail.performHapticFeedback(HapticFeedbackConstants.GESTURE_END);
         });
     }
 
-    private int duration(int base) {
-        return base * prefs.get(ANIMATION, 100, 0, 200) / 100;
+    private void animateRailItems() {
+        int count = icons.getChildCount();
+        int stepHeight = Math.max(1, iconSize + dp(context, 10));
+        float relY = Math.max(0f, touchY - rail.getY() - rail.getPaddingTop());
+        int anchor = Math.max(0, Math.min(count, Math.round(relY / stepHeight)));
+        float slideOffset = left ? -dp(context, 10) : dp(context, 10);
+        long itemDur = duration(280);
+        for (int i = 0; i < count; i++) {
+            View child = icons.getChildAt(i);
+            long delay = Math.min(duration(110), duration(Math.abs(i - anchor) * 16));
+            child.setTranslationX(slideOffset);
+            child.setScaleX(0.86f);
+            child.setScaleY(0.86f);
+            child.setAlpha(0f);
+            child.animate().translationX(0f).scaleX(1f).scaleY(1f).alpha(1f)
+                    .setStartDelay(delay).setDuration(itemDur)
+                    .setInterpolator(SPRING_EXPRESSIVE).start();
+        }
+        long btnDelay = Math.min(duration(110), duration(Math.abs(count - anchor) * 16));
+        gridButton.setTranslationX(slideOffset);
+        gridButton.setScaleX(0.86f);
+        gridButton.setScaleY(0.86f);
+        gridButton.setAlpha(0f);
+        gridButton.animate().translationX(0f).scaleX(1f).scaleY(1f).alpha(1f)
+                .setStartDelay(btnDelay).setDuration(itemDur)
+                .setInterpolator(SPRING_EXPRESSIVE).start();
+    }
+
+    private long duration(int base) {
+        return ValueAnimator.areAnimatorsEnabled()
+                ? (long) base * prefs.get(ANIMATION, 100, 0, 200) / 100
+                : 0;
     }
 
     private void layout() {
@@ -218,14 +270,7 @@ final class SidebarPanel {
     private void applySurface(View view) {
         if (!view.isAttachedToWindow() || view.getBackground() != null) return;
         float radius = view == rail ? railWidth / 2f : dp(context, 28);
-        view.setBackground(rounded(surface(context), radius));
-        view.setClipToOutline(true);
-        view.setOutlineProvider(new ViewOutlineProvider() {
-            @Override public void getOutline(View v, Outline outline) {
-                outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radius);
-            }
-        });
-        view.setElevation(dp(context, 6));
+        applyFrostedSurface(view, surfaceLow(context), radius, view == rail ? 30 : 34);
     }
 
     private View appTile(AppCatalog.App app, boolean label) {
@@ -240,6 +285,7 @@ final class SidebarPanel {
         tile.setGravity(Gravity.CENTER);
         tile.setFocusable(true);
         tile.setBackground(buttonBackground(context, Color.TRANSPARENT, dp(context, 20)));
+        attachPressSpring(tile);
         ImageView icon = new ImageView(context);
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -313,14 +359,14 @@ final class SidebarPanel {
         EditText search = new EditText(context);
         appSearch = search;
         search.setSingleLine(); search.setTextSize(14); search.setTextColor(onSurface(context));
-        search.setHintTextColor(context.getColor(com.android.internal.R.color.materialColorOnSurfaceVariant));
+        search.setHintTextColor(onSurfaceVariant(context));
         search.setHint(R.string.search);
         search.setPadding(0, 0, dp(context, 8), 0);
         search.setBackgroundColor(Color.TRANSPARENT);
         LinearLayout searchBox = new LinearLayout(context);
         searchBox.setGravity(Gravity.CENTER_VERTICAL);
-        searchBox.setBackground(rounded(context.getColor(
-                com.android.internal.R.color.materialColorSurfaceContainerHighest), dp(context, 24)));
+        searchBox.setBackground(rounded(ColorUtils.setAlphaComponent(surfaceHighest(context), 165),
+                dp(context, 24)));
         Glyph magnifier = new Glyph(context, Glyph.SEARCH, context.getString(R.string.search));
         magnifier.setFocusable(false);
         magnifier.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -329,6 +375,7 @@ final class SidebarPanel {
         searchRow.addView(searchBox, new LinearLayout.LayoutParams(0, dp(context, 40), 1));
         Glyph edit = new Glyph(context, Glyph.EDIT, context.getString(R.string.edit));
         edit.setBackground(buttonBackground(context, secondaryContainer(context), dp(context, 24)));
+        attachPressSpring(edit);
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(context, 40), dp(context, 40));
         elp.leftMargin = dp(context, 8); searchRow.addView(edit, elp);
         edit.setOnClickListener(v -> { close(); actions.edit(); });
@@ -386,26 +433,68 @@ final class SidebarPanel {
         expanded = true;
         drawer.animate().cancel();
         drawer.animate().withEndAction(null);
-        gridButton.setKind(Glyph.BACK);
-        gridButton.setScaleX(left ? 1 : -1);
+        gridButton.setKindAnimated(Glyph.BACK, !left, duration(200));
         gridButton.setContentDescription(context.getString(R.string.collapse));
+        if (prefs.enabled(HAPTICS)) gridButton.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         drawer.setVisibility(View.VISIBLE); applySurface(drawer);
         drawer.setPivotX(left ? 0 : drawerWidth);
         drawer.setPivotY(Math.max(0, Math.min(drawerHeight, touchY - drawer.getY())));
-        drawer.setScaleX(.15f); drawer.setScaleY(.9f); drawer.setAlpha(0);
-        drawer.animate().scaleX(1).scaleY(1).alpha(1).setDuration(duration(360))
-                .setInterpolator(new OvershootInterpolator(.35f)).start();
+        long dur = duration(320);
+        if (dur > 0) {
+            float slideFrom = left ? -dp(context, 36) : dp(context, 36);
+            drawer.setTranslationX(slideFrom);
+            drawer.setScaleX(0.92f);
+            drawer.setScaleY(0.96f);
+            drawer.setAlpha(0f);
+            drawer.animate().translationX(0f).scaleX(1f).scaleY(1f).alpha(1f)
+                    .setDuration(dur).setInterpolator(SPRING_EXPRESSIVE).start();
+            if (appGrid != null) {
+                appGrid.animate().cancel();
+                appGrid.setTranslationY(dp(context, 10));
+                appGrid.setAlpha(0.25f);
+                appGrid.animate().translationY(0f).alpha(1f)
+                        .setDuration(duration(250)).setInterpolator(DECEL_SMOOTH).start();
+            }
+            // Subtle coupled recoil on the rail as the drawer opens beside it.
+            rail.animate().cancel();
+            rail.setAlpha(1f); rail.setScaleX(1f); rail.setScaleY(1f);
+            float nudge = left ? -dp(context, 3) : dp(context, 3);
+            rail.animate().translationX(nudge).setDuration(duration(75))
+                    .setInterpolator(DECEL_SMOOTH)
+                    .withEndAction(() -> {
+                        if (!closing) {
+                            rail.animate().translationX(0f).setDuration(duration(220))
+                                    .setInterpolator(SPRING_SNAPPY).start();
+                        }
+                    }).start();
+        } else {
+            drawer.setTranslationX(0f);
+            drawer.setScaleX(1f);
+            drawer.setScaleY(1f);
+            drawer.setAlpha(1f);
+        }
     }
 
     private void collapse() {
         expanded = false;
-        gridButton.setKind(Glyph.GRID);
-        gridButton.setScaleX(1);
+        gridButton.setKindAnimated(Glyph.GRID, false, duration(180));
+        if (prefs.enabled(HAPTICS)) gridButton.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
         context.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
         gridButton.setContentDescription(context.getString(R.string.all_apps));
         drawer.animate().cancel();
-        drawer.animate().scaleX(.12f).scaleY(.92f).alpha(0).setDuration(duration(180))
-                .withEndAction(() -> drawer.setVisibility(View.GONE)).start();
+        long dur = duration(170);
+        if (dur == 0) {
+            drawer.setVisibility(View.GONE);
+            drawer.setTranslationX(0f);
+            drawer.setAlpha(1f);
+            return;
+        }
+        float slideTo = left ? -dp(context, 28) : dp(context, 28);
+        drawer.animate().translationX(slideTo).scaleX(0.93f).scaleY(0.97f).alpha(0f)
+                .setDuration(dur).setInterpolator(EXIT_CRISP)
+                .withEndAction(() -> {
+                    if (!expanded && !closing) drawer.setVisibility(View.GONE);
+                }).start();
     }
 
     void dismissImmediately() { closing = true; dialog.dismiss(); }
@@ -413,10 +502,148 @@ final class SidebarPanel {
     void close() {
         if (closing) return;
         closing = true;
+        rail.cancelDragTracking();
         drawer.animate().cancel(); rail.animate().cancel();
-        drawer.animate().alpha(0).scaleX(.15f).setDuration(duration(150)).start();
-        rail.animate().scaleX(.16f).scaleY(.06f).alpha(0).setDuration(duration(220))
-                .setInterpolator(new PathInterpolator(.4f, 0, 1, 1))
+        long railDur = duration(190);
+        if (railDur == 0) {
+            dialog.dismiss();
+            return;
+        }
+        if (drawer.getVisibility() == View.VISIBLE) {
+            float drawerOut = left ? -dp(context, 42) : dp(context, 42);
+            drawer.animate().translationX(drawerOut).scaleX(0.92f).scaleY(0.95f).alpha(0f)
+                    .setDuration(duration(150)).setInterpolator(EXIT_CRISP).start();
+        }
+        float railOut = left ? -railWidth * 0.72f : railWidth * 0.72f;
+        rail.animate().translationX(railOut).scaleX(0.90f).scaleY(0.94f).alpha(0f)
+                .setDuration(railDur).setInterpolator(EXIT_CRISP)
                 .withEndAction(dialog::dismiss).start();
+    }
+
+    /** Interactive rail container supporting horizontal swipe-toward-edge dismiss with spring-back. */
+    private final class RailContainer extends LinearLayout {
+        private final int touchSlop;
+        private float downX, downY, dragOffset;
+        private boolean dragging;
+        private VelocityTracker velocity;
+
+        RailContainer(Context c) {
+            super(c);
+            touchSlop = ViewConfiguration.get(c).getScaledTouchSlop();
+        }
+
+        void cancelDragTracking() {
+            dragging = false;
+            if (velocity != null) {
+                velocity.recycle();
+                velocity = null;
+            }
+        }
+
+        private void trackRawVelocity(MotionEvent e) {
+            if (velocity == null) velocity = VelocityTracker.obtain();
+            MotionEvent raw = MotionEvent.obtain(e);
+            raw.setLocation(e.getRawX(), e.getRawY());
+            velocity.addMovement(raw);
+            raw.recycle();
+        }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            if (closing) return true;
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    cancelDragTracking();
+                    downX = e.getRawX();
+                    downY = e.getRawY();
+                    dragOffset = 0f;
+                    trackRawVelocity(e);
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    trackRawVelocity(e);
+                    float dxEdge = (e.getRawX() - downX) * (left ? -1 : 1);
+                    float dy = Math.abs(e.getRawY() - downY);
+                    if (dxEdge > touchSlop && dxEdge > dy * 1.25f) {
+                        dragging = true;
+                        if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                        rail.animate().cancel();
+                        drawer.animate().cancel();
+                        return true;
+                    }
+                    return false;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    cancelDragTracking();
+                    return false;
+            }
+            return false;
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (closing) {
+                cancelDragTracking();
+                return true;
+            }
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    cancelDragTracking();
+                    downX = e.getRawX();
+                    downY = e.getRawY();
+                    dragOffset = 0f;
+                    trackRawVelocity(e);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    trackRawVelocity(e);
+                    float dxEdge = (e.getRawX() - downX) * (left ? -1 : 1);
+                    float dy = Math.abs(e.getRawY() - downY);
+                    if (!dragging && dxEdge > touchSlop && dxEdge > dy * 1.25f) {
+                        dragging = true;
+                        rail.animate().cancel();
+                        drawer.animate().cancel();
+                    }
+                    if (dragging) {
+                        dragOffset = dxEdge >= 0f
+                                ? dxEdge
+                                : -Math.min(dp(context, 14), (-dxEdge) * 0.18f);
+                        float tx = left ? -dragOffset : dragOffset;
+                        rail.setTranslationX(tx);
+                        float progress = Math.max(0f, Math.min(1f,
+                                dragOffset / Math.max(1f, railWidth * 1.15f)));
+                        rail.setAlpha(1f - 0.55f * progress);
+                        if (expanded && drawer.getVisibility() == View.VISIBLE) {
+                            drawer.setTranslationX(tx * 0.45f);
+                            drawer.setAlpha(1f - 0.45f * progress);
+                        }
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (dragging) {
+                        float vxEdge = 0f;
+                        if (velocity != null) {
+                            velocity.computeCurrentVelocity(1000);
+                            vxEdge = velocity.getXVelocity() * (left ? -1 : 1);
+                        }
+                        cancelDragTracking();
+                        boolean shouldClose = e.getActionMasked() == MotionEvent.ACTION_UP
+                                && (dragOffset > railWidth * 0.40f
+                                        || (dragOffset > dp(context, 12) && vxEdge > dp(context, 550)));
+                        if (shouldClose) {
+                            close();
+                        } else {
+                            long snapDur = duration(240);
+                            rail.animate().translationX(0f).alpha(1f).setDuration(snapDur)
+                                    .setInterpolator(SPRING_EXPRESSIVE).start();
+                            if (expanded && drawer.getVisibility() == View.VISIBLE) {
+                                drawer.animate().translationX(0f).alpha(1f).setDuration(snapDur)
+                                        .setInterpolator(SPRING_EXPRESSIVE).start();
+                            }
+                        }
+                    } else {
+                        cancelDragTracking();
+                    }
+                    return true;
+            }
+            return true;
+        }
     }
 }

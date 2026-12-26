@@ -1,4 +1,5 @@
 /*
+ * Modified by the ArkUI Project in 2026 for predictive back background cleanup.
  * Copyright (C) 2022 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -123,6 +124,7 @@ public class BackAnimationBackground {
         if (mBackgroundSurface.isValid()) {
             transaction.remove(mBackgroundSurface);
         }
+        mBackgroundSurface.release();
         mBackgroundSurface = null;
         mIsRequestingStatusBarAppearance = false;
     }
@@ -166,6 +168,8 @@ public class BackAnimationBackground {
      * Resets the statusbar customization
      */
     public void resetStatusBarCustomization() {
-        mCustomizer.customizeStatusBarAppearance(null);
+        if (mCustomizer != null) {
+            mCustomizer.customizeStatusBarAppearance(null);
+        }
     }
 }

@@ -37,6 +37,8 @@ import android.system.virtualmachine.BuildFlags;
 import android.text.TextUtils;
 import android.util.Slog;
 
+import com.android.internal.arkui.LineageTraceHider;
+
 import java.util.Arrays;
 
 final class PackageManagerNative extends IPackageManagerNative.Stub {
@@ -233,6 +235,11 @@ final class PackageManagerNative extends IPackageManagerNative.Stub {
 
     @Override
     public boolean hasSystemFeature(String featureName, int version) {
+        if (LineageTraceHider.isHiddenFeature(featureName)
+                && AppCompatibilityPolicy.shouldHideLineageTraces(
+                        Binder.getCallingUid(), mPm.snapshotComputer())) {
+            return false;
+        }
         return mPm.hasSystemFeature(featureName, version);
     }
 

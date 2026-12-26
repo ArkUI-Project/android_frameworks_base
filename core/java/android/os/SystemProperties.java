@@ -25,6 +25,7 @@ import android.util.Log;
 import android.util.MutableInt;
 
 import com.android.internal.annotations.GuardedBy;
+import com.android.internal.arkui.LineageTraceHider;
 
 import dalvik.annotation.optimization.CriticalNative;
 import dalvik.annotation.optimization.FastNative;
@@ -148,6 +149,14 @@ public class SystemProperties {
     @SystemApi
     public static String get(@NonNull String key) {
         if (TRACK_KEY_ACCESS) onKeyAccess(key);
+        if (LineageTraceHider.isActiveForCurrentProcess()) {
+            if (LineageTraceHider.isHiddenProperty(key)) {
+                return "";
+            }
+            if (LineageTraceHider.isSanitizedProperty(key)) {
+                return LineageTraceHider.sanitizePropertyValue(key, native_get(key));
+            }
+        }
         return native_get(key);
     }
 
@@ -164,6 +173,14 @@ public class SystemProperties {
     @SystemApi
     public static String get(@NonNull String key, @Nullable String def) {
         if (TRACK_KEY_ACCESS) onKeyAccess(key);
+        if (LineageTraceHider.isActiveForCurrentProcess()) {
+            if (LineageTraceHider.isHiddenProperty(key)) {
+                return def != null ? def : "";
+            }
+            if (LineageTraceHider.isSanitizedProperty(key)) {
+                return LineageTraceHider.sanitizePropertyValue(key, native_get(key, def));
+            }
+        }
         return native_get(key, def);
     }
 
@@ -179,6 +196,10 @@ public class SystemProperties {
     @SystemApi
     public static int getInt(@NonNull String key, int def) {
         if (TRACK_KEY_ACCESS) onKeyAccess(key);
+        if (LineageTraceHider.isActiveForCurrentProcess()
+                && LineageTraceHider.isHiddenProperty(key)) {
+            return def;
+        }
         return native_get_int(key, def);
     }
 
@@ -194,6 +215,10 @@ public class SystemProperties {
     @SystemApi
     public static long getLong(@NonNull String key, long def) {
         if (TRACK_KEY_ACCESS) onKeyAccess(key);
+        if (LineageTraceHider.isActiveForCurrentProcess()
+                && LineageTraceHider.isHiddenProperty(key)) {
+            return def;
+        }
         return native_get_long(key, def);
     }
 
@@ -214,6 +239,10 @@ public class SystemProperties {
     @SystemApi
     public static boolean getBoolean(@NonNull String key, boolean def) {
         if (TRACK_KEY_ACCESS) onKeyAccess(key);
+        if (LineageTraceHider.isActiveForCurrentProcess()
+                && LineageTraceHider.isHiddenProperty(key)) {
+            return def;
+        }
         return native_get_boolean(key, def);
     }
 
@@ -346,11 +375,16 @@ public class SystemProperties {
      * @hide
      */
     @Nullable public static Handle find(@NonNull String name) {
+        if (LineageTraceHider.isActiveForCurrentProcess()
+                && LineageTraceHider.isHiddenProperty(name)) {
+            return null;
+        }
         long nativeHandle = native_find(name);
         if (nativeHandle == 0) {
             return null;
         }
-        return new Handle(nativeHandle);
+        final String sanitizeKey = LineageTraceHider.isSanitizedProperty(name) ? name : null;
+        return new Handle(nativeHandle, sanitizeKey);
     }
 
     /**
@@ -361,12 +395,17 @@ public class SystemProperties {
     public static final class Handle {
 
         private final long mNativeHandle;
+        @Nullable private final String mSanitizeKey;
 
         /**
          * @return Value of the property
          */
         @NonNull public String get() {
-            return native_get(mNativeHandle);
+            final String value = native_get(mNativeHandle);
+            if (mSanitizeKey != null && LineageTraceHider.isActiveForCurrentProcess()) {
+                return LineageTraceHider.sanitizePropertyValue(mSanitizeKey, value);
+            }
+            return value;
         }
         /**
          * @param def default value
@@ -390,8 +429,9 @@ public class SystemProperties {
             return native_get_boolean(mNativeHandle, def);
         }
 
-        private Handle(long nativeHandle) {
+        private Handle(long nativeHandle, @Nullable String sanitizeKey) {
             mNativeHandle = nativeHandle;
+            mSanitizeKey = sanitizeKey;
         }
     }
 }

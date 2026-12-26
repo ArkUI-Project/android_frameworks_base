@@ -1,5 +1,5 @@
 /*
- * Modified by the ArkUI Project in 2026 for native small-window support.
+ * Modified by the ArkUI Project in 2026 for native small-window support and scrim fade-out transitions.
  * Copyright (C) 2024 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -47,6 +47,7 @@ import android.window.BackNavigationInfo
 import android.window.BackProgressAnimator
 import android.window.DesktopExperienceFlags
 import android.window.IOnBackInvokedCallback
+import com.android.internal.annotations.VisibleForTesting
 import com.android.internal.dynamicanimation.animation.FloatValueHolder
 import com.android.internal.dynamicanimation.animation.SpringAnimation
 import com.android.internal.dynamicanimation.animation.SpringForce
@@ -110,6 +111,12 @@ abstract class CrossActivityBackAnimation(
 
     private var scrimLayer: SurfaceControl? = null
     private var maxScrimAlpha: Float = 0f
+    private var currentScrimAlpha: Float = 0f
+    private var fadingScrimLayer: SurfaceControl? = null
+    private var scrimFadeAnimator: ValueAnimator? = null
+    private var postCommitAnimator: ValueAnimator? = null
+    private var postCommitFlingAnimation: SpringAnimation? = null
+    private var backCommitted = false
 
     private var isLetterboxed = false
     private var enteringHasSameLetterbox = false
@@ -174,6 +181,8 @@ abstract class CrossActivityBackAnimation(
         }
 
     protected open fun startBackAnimation(backMotionEvent: BackMotionEvent) {
+        cancelScrimFadeOut(apply = true)
+        backCommitted = false
         if (enteringTarget == null || closingTarget == null) {
             ProtoLog.d(
                 ShellProtoLogGroup.WM_SHELL_BACK_PREVIEW,
@@ -202,7 +211,7 @@ abstract class CrossActivityBackAnimation(
         backAnimRect.offsetTo(0, 0)
 
         if (enteringTarget!!.windowConfiguration.isPopUpWindowMode() ||
-                enteringTarget!!.windowConfiguration.isPopUpWindowMode()) {
+                closingTarget!!.windowConfiguration.isPopUpWindowMode()) {
             return
         }
 
@@ -284,6 +293,12 @@ abstract class CrossActivityBackAnimation(
             return
         }
 
+        val postCommitDuration = getPostCommitAnimationDuration()
+        if (postCommitDuration <= 0L) {
+            finishAnimation()
+            return
+        }
+
         // kick off spring animation with the current velocity from the pre-commit phase, this
         // affects the scaling of the closing and/or opening activity during post-commit
         // pronounce fling animation more for gestures
@@ -292,10 +307,12 @@ abstract class CrossActivityBackAnimation(
         if (gestureProgress < 0.1f) {
             startVelocity = startVelocity.coerceAtLeast(DEFAULT_FLING_VELOCITY)
         }
+        cancelPostCommitAnimations()
         val flingAnimation = SpringAnimation(postCommitFlingScale, SPRING_SCALE)
             .setStartVelocity(-startVelocity.coerceIn(0f, MAX_FLING_VELOCITY))
             .setStartValue(SPRING_SCALE)
             .setSpring(postCommitFlingSpring)
+        postCommitFlingAnimation = flingAnimation
         flingAnimation.start()
         // do an animation-frame immediately to prevent idle frame
         flingAnimation.doAnimationFrame(
@@ -303,8 +320,10 @@ abstract class CrossActivityBackAnimation(
         )
 
         val valueAnimator =
-            ValueAnimator.ofFloat(1f, 0f).setDuration(getPostCommitAnimationDuration())
+            ValueAnimator.ofFloat(1f, 0f).setDuration(postCommitDuration)
+        postCommitAnimator = valueAnimator
         valueAnimator.addUpdateListener { animation: ValueAnimator ->
+            if (postCommitAnimator !== animation) return@addUpdateListener
             val progress = animation.animatedFraction
             onPostCommitProgress(progress)
             if (progress > 1 - BackAnimationConstants.UPDATE_SYSUI_FLAGS_THRESHOLD) {
@@ -314,6 +333,8 @@ abstract class CrossActivityBackAnimation(
         valueAnimator.addListener(
             object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
+                    if (postCommitAnimator !== animation) return
+                    postCommitAnimator = null
                     background.resetStatusBarCustomization()
                     finishAnimation()
                 }
@@ -322,11 +343,29 @@ abstract class CrossActivityBackAnimation(
         valueAnimator.start()
     }
 
+    private fun cancelPostCommitAnimations() {
+        val anim = postCommitAnimator
+        postCommitAnimator = null
+        anim?.cancel()
+        val fling = postCommitFlingAnimation
+        postCommitFlingAnimation = null
+        fling?.cancel()
+    }
+
     protected open fun onPostCommitProgress(linearProgress: Float) {
-        scrimLayer?.let { transaction.setAlpha(it, maxScrimAlpha * (1f - linearProgress)) }
+        scrimLayer?.let {
+            val alpha = maxScrimAlpha * (1f - linearProgress).coerceIn(0f, 1f)
+            currentScrimAlpha = alpha
+            if (it.isValid) {
+                transaction.setAlpha(it, alpha)
+            }
+        }
     }
 
     protected open fun finishAnimation() {
+        val shouldFadeOutScrim = backCommitted
+        cancelPostCommitAnimations()
+        background.resetStatusBarCustomization()
         enteringTarget?.let {
             if (it.leash != null && it.leash.isValid) {
                 transaction.setCornerRadius(it.leash, 0f)
@@ -340,7 +379,15 @@ abstract class CrossActivityBackAnimation(
         closingTarget = null
 
         background.removeBackground(transaction)
+        val pendingScrimFade = prepareScrimFinish(shouldFadeOutScrim)
+        removeLayer(leftLetterboxLayer)
+        leftLetterboxLayer?.release()
+        leftLetterboxLayer = null
+        removeLayer(rightLetterboxLayer)
+        rightLetterboxLayer?.release()
+        rightLetterboxLayer = null
         applyTransaction()
+        pendingScrimFade?.start()
         transformMatrix.reset()
         initialTouchPos.set(0f, 0f)
         try {
@@ -349,14 +396,89 @@ abstract class CrossActivityBackAnimation(
             e.printStackTrace()
         }
         finishCallback = null
-        removeScrimLayer()
-        removeLetterbox()
         isLetterboxed = false
         enteringHasSameLetterbox = false
         lastPostCommitFlingScale = SPRING_SCALE
         gestureProgress = 0f
         triggerBack = false
+        backCommitted = false
         velocityTracker.resetTracking()
+    }
+
+    private fun prepareScrimFinish(fadeOut: Boolean): ValueAnimator? {
+        val scrim = scrimLayer
+        scrimLayer = null
+        val startAlpha = currentScrimAlpha
+        currentScrimAlpha = 0f
+        if (scrim == null) {
+            return null
+        }
+        if (
+            !fadeOut ||
+                !scrim.isValid ||
+                startAlpha <= SCRIM_ALPHA_EPSILON ||
+                !ValueAnimator.areAnimatorsEnabled()
+        ) {
+            removeLayer(scrim)
+            scrim.release()
+            return null
+        }
+        cancelScrimFadeOut(apply = false)
+        fadingScrimLayer = scrim
+        // Detach from the closing leash before WM hides or removes it so the scrim remains visible
+        // above the revealed task while fading out.
+        transaction.setLayer(scrim, SCRIM_FADE_OUT_LAYER)
+        transaction.setAlpha(scrim, startAlpha)
+        val alphaRatio =
+            if (maxScrimAlpha > 0f) (startAlpha / maxScrimAlpha).coerceIn(0f, 1f) else 1f
+        val durationMs =
+            max(
+                MIN_SCRIM_FADE_OUT_DURATION_MS,
+                (SCRIM_FADE_OUT_DURATION_MS * alphaRatio).toLong(),
+            )
+        val animator =
+            ValueAnimator.ofFloat(startAlpha, 0f).apply {
+                duration = durationMs
+                interpolator = Interpolators.ALPHA_OUT
+                addUpdateListener { anim ->
+                    if (scrimFadeAnimator !== anim) return@addUpdateListener
+                    val layer = fadingScrimLayer ?: return@addUpdateListener
+                    if (!layer.isValid) {
+                        cancelScrimFadeOut(apply = false)
+                        return@addUpdateListener
+                    }
+                    transaction.setAlpha(layer, (anim.animatedValue as Float).coerceIn(0f, 1f))
+                    applyTransaction()
+                }
+                addListener(
+                    object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            if (scrimFadeAnimator !== animation) return
+                            scrimFadeAnimator = null
+                            removeFadingScrimLayer(apply = true)
+                        }
+                    }
+                )
+            }
+        scrimFadeAnimator = animator
+        return animator
+    }
+
+    private fun cancelScrimFadeOut(apply: Boolean) {
+        val animator = scrimFadeAnimator
+        scrimFadeAnimator = null
+        animator?.cancel()
+        removeFadingScrimLayer(apply)
+    }
+
+    private fun removeFadingScrimLayer(apply: Boolean) {
+        val scrim = fadingScrimLayer ?: return
+        fadingScrimLayer = null
+        val removed = removeLayer(scrim)
+        scrim.release()
+        if (apply && removed) {
+            applyTransaction()
+        }
     }
 
     protected fun applyTransform(
@@ -418,6 +540,7 @@ abstract class CrossActivityBackAnimation(
         scrimLayer = scrimBuilder.build()
         val colorComponents = floatArrayOf(0f, 0f, 0f)
         maxScrimAlpha = if (isDarkTheme) MAX_SCRIM_ALPHA_DARK else MAX_SCRIM_ALPHA_LIGHT
+        currentScrimAlpha = maxScrimAlpha
         val scrimCrop =
             if (isLetterboxed) {
                 closingTarget!!.windowConfiguration.bounds
@@ -430,11 +553,6 @@ abstract class CrossActivityBackAnimation(
             .setCrop(scrimLayer!!, scrimCrop)
             .setRelativeLayer(scrimLayer!!, closingTarget!!.leash, -1)
             .show(scrimLayer)
-    }
-
-    private fun removeScrimLayer() {
-        if (removeLayer(scrimLayer)) applyTransaction()
-        scrimLayer = null
     }
 
     /**
@@ -500,12 +618,6 @@ abstract class CrossActivityBackAnimation(
         return layer
     }
 
-    private fun removeLetterbox() {
-        if (removeLayer(leftLetterboxLayer) || removeLayer(rightLetterboxLayer)) applyTransaction()
-        leftLetterboxLayer = null
-        rightLetterboxLayer = null
-    }
-
     private fun removeLayer(layer: SurfaceControl?): Boolean {
         layer?.let {
             if (it.isValid) {
@@ -544,11 +656,13 @@ abstract class CrossActivityBackAnimation(
 
         override fun onBackCancelled() {
             triggerBack = false
+            backCommitted = false
             progressAnimator.onBackCancelled { finishAnimation() }
         }
 
         override fun onBackInvoked() {
             triggerBack = true
+            backCommitted = true
             progressAnimator.reset()
             onGestureCommitted(velocityTracker.calculateVelocity())
         }
@@ -585,6 +699,10 @@ abstract class CrossActivityBackAnimation(
         internal const val MAX_SCALE = 0.9f
         private const val MAX_SCRIM_ALPHA_DARK = 0.8f
         private const val MAX_SCRIM_ALPHA_LIGHT = 0.2f
+        private const val SCRIM_FADE_OUT_DURATION_MS = 220L
+        private const val MIN_SCRIM_FADE_OUT_DURATION_MS = 100L
+        @VisibleForTesting const val SCRIM_FADE_OUT_LAYER = 10000
+        private const val SCRIM_ALPHA_EPSILON = 0.001f
         private const val SPRING_SCALE = 100f
         private const val MAX_FLING_VELOCITY = 1000f
         private const val DEFAULT_FLING_VELOCITY = 120f

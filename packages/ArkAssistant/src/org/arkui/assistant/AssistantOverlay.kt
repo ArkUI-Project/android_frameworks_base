@@ -1,47 +1,42 @@
 /* Copyright (C) 2026 The ArkUI Project; SPDX-License-Identifier: Apache-2.0 */
 package org.arkui.assistant
 
-import android.content.Context
 import android.content.Intent
-import android.graphics.Canvas
-import android.graphics.LinearGradient
-import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.Shader
 import android.hardware.display.DisplayManager
-import android.os.Handler
 import android.os.Bundle
+import android.os.Handler
 import android.os.Looper
 import android.view.ContextThemeWrapper
-import android.view.Gravity
 import android.view.Display
+import android.view.Gravity
 import android.view.MotionEvent
-import android.view.ViewConfiguration
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -61,16 +56,19 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY),
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null), R.style.AssistantTheme)
     private val manager = context.getSystemService(WindowManager::class.java)
+    private val blurController = AssistantBlurController()
     private var root: FrameLayout? = null
     private var composition: ComposeView? = null
     private var powerMenuComposition: ComposeView? = null
     private var powerMenuDeadline by mutableLongStateOf(0L)
-    private var backdrop: BackdropTint? = null
+    private var backdrop: AssistantBackdropView? = null
+    private var invocationGlow: AssistantDrawerGlow? = null
     private var wakeWindow: AssistantWakeWindow? = null
     private var imeInputEnabled = false
     private var passthrough = false
     private val store = ConfigStore(service)
-    val configured = store.enabled
+    var configured by mutableStateOf(store.enabled)
+        private set
     private val back = OnBackInvokedCallback {
         if (!visible || passthrough) return@OnBackInvokedCallback
         if (voice.state.active || voice.state.error.isNotBlank()) voice.cancel()
@@ -117,6 +115,7 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
 
     fun show(effect: AssistantInvocationEffect? = null) {
         main.removeCallbacks(remove)
+        configured = store.enabled
         minimizing = false; dragging = false; dragOffset = 0f
         if (root == null) {
             val frame = object : FrameLayout(context) {
@@ -164,15 +163,18 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
                     content?.measure(widthSpec, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(heightSpec), MeasureSpec.AT_MOST))
                     // Keep the surface stable while Compose animates the bottom-aligned panel.
                     setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec))
-                    val contentHeight = content?.measuredHeight ?: 0
-                    backdrop?.let { blur ->
-                        blur.measure(MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
-                            MeasureSpec.makeMeasureSpec(if (contentHeight == 0) 0 else
-                                minOf(measuredHeight, maxOf(contentHeight,
-                                    (resources.displayMetrics.density * 280).toInt() + blur.bottomInset)), MeasureSpec.EXACTLY))
-                    }
-                    powerMenuComposition?.measure(widthSpec,
-                        MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.AT_MOST))
+                    backdrop?.measure(
+                        MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY),
+                    )
+                    invocationGlow?.measure(
+                        MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY),
+                    )
+                    powerMenuComposition?.measure(
+                        widthSpec,
+                        MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.AT_MOST),
+                    )
                 }
                 override fun onAttachedToWindow() {
                     super.onAttachedToWindow()
@@ -193,35 +195,61 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
                 setViewTreeLifecycleOwner(this@AssistantOverlay)
                 setViewTreeSavedStateRegistryOwner(this@AssistantOverlay)
             }
-            val blur = BackdropTint(context)
+            val blur = AssistantBackdropView(context, blurController)
             backdrop = blur
-            frame.addView(blur, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            frame.addView(blur, FrameLayout.LayoutParams(-1, -1))
+            val glow = AssistantDrawerGlow(context)
+            invocationGlow = glow
+            frame.addView(glow, FrameLayout.LayoutParams(-1, -1))
             val compose = ComposeView(context).apply {
                 setContent {
                     AssistantTheme {
-                        var attached by remember { mutableStateOf(false) }
-                        LaunchedEffect(Unit) { attached = true }
-                        val show = attached && visible
-                        val strength = animateFloatAsState(if (show) 1f else 0f,
-                            tween(if (visible) AssistantMotion.enter else AssistantMotion.exit), label = "backdrop visibility")
-                        LaunchedEffect(strength) {
-                            snapshotFlow { strength.value }.collect { blur.setStrength(it) }
-                        }
-                        AnimatedVisibility(show,
-                            enter = slideInVertically(tween(AssistantMotion.enter, easing = AssistantMotion.spatial)) { it / 5 } +
-                                scaleIn(tween(AssistantMotion.enter), initialScale = 0.96f, transformOrigin = TransformOrigin(0.5f, 1f)) +
-                                fadeIn(tween(AssistantMotion.change)),
-                            exit = slideOutVertically(tween(AssistantMotion.exit)) { it / 4 } +
-                                scaleOut(tween(AssistantMotion.exit), targetScale = if (minimizing) 0.85f else 0.96f,
-                                    transformOrigin = TransformOrigin(0.5f, 1f)) + fadeOut(tween(AssistantMotion.change))) {
-                            AssistantDrawer(this@AssistantOverlay)
+                        CompositionLocalProvider(
+                            LocalAssistantBlur provides blurController,
+                            LocalBlurEnabled provides blurController.blurEnabled,
+                            LocalAdvancedMaterialEnabled provides blurController.advancedMaterialEnabled,
+                        ) {
+                            var attached by remember { mutableStateOf(false) }
+                            LaunchedEffect(Unit) { attached = true }
+                            val show = attached && visible
+                            val strength = animateFloatAsState(
+                                targetValue = if (show) 1f else 0f,
+                                animationSpec = if (visible) AssistantMotion.effects() else AssistantMotion.fastEffects(),
+                                label = "backdrop visibility",
+                            )
+                            LaunchedEffect(strength) {
+                                snapshotFlow { strength.value }.collect { blurController.setOverlayStrength(it) }
+                            }
+                            AnimatedVisibility(
+                                visible = show,
+                                enter = slideInVertically(AssistantMotion.enterOverlaySpatial()) { (it * 0.42f).toInt() } +
+                                    scaleIn(AssistantMotion.enterOverlaySpatial(), initialScale = 0.90f,
+                                        transformOrigin = TransformOrigin(0.5f, 1f)) +
+                                    fadeIn(AssistantMotion.effects()),
+                                exit = slideOutVertically(AssistantMotion.exitOverlaySpatial()) { (it * 0.36f).toInt() } +
+                                    scaleOut(AssistantMotion.exitOverlaySpatial(), targetScale = if (minimizing) 0.84f else 0.92f,
+                                        transformOrigin = TransformOrigin(0.5f, 1f)) +
+                                    fadeOut(AssistantMotion.fastEffects()),
+                            ) {
+                                AssistantDrawer(this@AssistantOverlay)
+                            }
                         }
                     }
                 }
             }
             frame.addView(compose, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             val powerMenu = ComposeView(context).apply {
-                setContent { AssistantTheme { PowerMenuHoldHint(powerMenuDeadline) } }
+                setContent {
+                    AssistantTheme {
+                        CompositionLocalProvider(
+                            LocalAssistantBlur provides blurController,
+                            LocalBlurEnabled provides blurController.blurEnabled,
+                            LocalAdvancedMaterialEnabled provides blurController.advancedMaterialEnabled,
+                        ) {
+                            PowerMenuHoldHint(powerMenuDeadline)
+                        }
+                    }
+                }
             }
             powerMenuComposition = powerMenu
             frame.addView(powerMenu, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
@@ -235,6 +263,11 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         }
         visible = true
         effect?.let {
+            stopInvocationGlow()
+            if (store.useDrawerWakeGlow()) {
+                invocationGlow?.play(it)
+                return@let
+            }
             try {
                 val window = wakeWindow ?: AssistantWakeWindow(service, context).also { wakeWindow = it }
                 window.play(it)
@@ -246,11 +279,13 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
     }
 
     private val remove = Runnable {
+        blurController.clear()
         composition?.disposeComposition(); composition = null
         powerMenuComposition?.disposeComposition(); powerMenuComposition = null
         root?.let { manager.removeViewImmediate(it) }; root = null
         backdrop = null
         wakeWindow = null
+        invocationGlow = null
         registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         service.overlayHidden()
@@ -265,18 +300,30 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         textInput = false
         // Hold window focus while the drawer exits. Removal returns it to the app below.
         setImeInputEnabled(false)
-        if (root != null) main.postDelayed(remove, (AssistantMotion.exit + 30).toLong()) else service.overlayHidden()
+        if (root != null) main.postDelayed(remove, AssistantMotion.exitCleanupMillis) else service.overlayHidden()
     }
 
     fun minimize() { minimizing = true; hide() }
 
     fun setPowerMenuHold(deadline: Long) { powerMenuDeadline = deadline }
 
-    fun stopInvocationGlow() { wakeWindow?.stop() }
+    fun stopInvocationGlow() {
+        wakeWindow?.stop()
+        invocationGlow?.stop()
+    }
 
-    fun setBackdrop(color: Int, voice: Boolean, bottomInset: Int, voiceReveal: Float) {
-        backdrop?.configure(color, voice, bottomInset)
+    fun setBackdrop(
+        color: Int,
+        voice: Boolean,
+        ambientStrength: Float,
+        bottomInset: Int,
+        voiceReveal: Float,
+        palette: GlowPalette,
+    ) {
+        blurController.configureBackdrop(voice, ambientStrength, color, bottomInset)
         wakeWindow?.setVoiceReveal(voiceReveal)
+        invocationGlow?.setPresentation(bottomInset, voiceReveal)
+        invocationGlow?.setPalette(palette.primary.toArgb(), palette.secondary.toArgb(), palette.tertiary.toArgb())
     }
 
     fun setImeInputEnabled(value: Boolean) {
@@ -373,58 +420,14 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         service.cancelPowerKeyHold()
         main.removeCallbacksAndMessages(null)
         stopInvocationGlow()
+        blurController.clear()
         voice.destroy(); visible = false
         composition?.disposeComposition(); composition = null
         powerMenuComposition?.disposeComposition(); powerMenuComposition = null
         root?.let { manager.removeViewImmediate(it) }; root = null
         backdrop = null
         wakeWindow = null
+        invocationGlow = null
         registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-    }
-}
-
-/** Backdrop tint gradient. Cross-window blur is intentionally omitted: it stalled composition. */
-private class BackdropTint(context: Context) : View(context) {
-    private val tint = Paint()
-    private var voice = false
-    private var strength = 0f
-    var bottomInset = 0
-        private set
-    private var color = 0xfff8faf5.toInt()
-    private var gradientTop = Float.NaN
-    private var gradientBottom = Float.NaN
-    private var gradientColor = 0
-
-    fun configure(color: Int, voice: Boolean, bottomInset: Int) {
-        if (this.color == color && this.voice == voice && this.bottomInset == bottomInset) return
-        if (this.bottomInset != bottomInset) {
-            this.bottomInset = bottomInset
-            requestLayout()
-        }
-        this.color = color; this.voice = voice; invalidate()
-    }
-
-    fun setStrength(value: Float) {
-        if (strength == value) return
-        strength = value; invalidate()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        // The voice sheet owns its blue-to-cyan gradient in the same Compose layer as its text.
-        if (voice) return
-        val bottom = (height - bottomInset).coerceAtLeast(0).toFloat()
-        val depth = minOf(bottom, resources.displayMetrics.density * 280)
-        if (depth <= 0f) return
-        val top = bottom - depth
-        val rgb = color and 0x00ffffff
-        tint.alpha = (strength * 255).toInt()
-        if (gradientTop != top || gradientBottom != bottom || gradientColor != rgb) {
-            tint.shader = LinearGradient(0f, top, 0f, bottom,
-                intArrayOf(rgb, rgb or 0x18000000, rgb or 0x80000000.toInt()),
-                floatArrayOf(0f, 0.3f, 1f), Shader.TileMode.CLAMP)
-            gradientTop = top; gradientBottom = bottom; gradientColor = rgb
-        }
-        canvas.drawRect(0f, top, width.toFloat(), bottom, tint)
     }
 }

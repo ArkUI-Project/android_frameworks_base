@@ -58,6 +58,8 @@ import android.os.Trace;
 import android.os.UserHandle;
 import android.permission.PermissionManager;
 import android.util.ArrayMap;
+
+import com.android.internal.arkui.LineageTraceHider;
 import android.util.Log;
 
 import com.android.internal.R;
@@ -881,6 +883,11 @@ public abstract class IPackageManagerBase extends IPackageManager.Stub {
     @Override
     @Deprecated
     public final boolean hasSystemFeature(String name, int version) {
+        if (LineageTraceHider.isHiddenFeature(name)
+                && AppCompatibilityPolicy.shouldHideLineageTraces(
+                        Binder.getCallingUid(), snapshot())) {
+            return false;
+        }
         return mService.hasSystemFeature(name, version);
     }
 

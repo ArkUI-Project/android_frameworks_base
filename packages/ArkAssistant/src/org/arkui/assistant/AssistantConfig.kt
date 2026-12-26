@@ -74,6 +74,12 @@ class ConfigStore(private val context: Context) {
     val enabled: Boolean
         get() = Settings.Secure.getInt(context.contentResolver, AssistantProtocol.ENABLED, 0) == 1
 
+    fun useDrawerWakeGlow(): Boolean = prefs.getBoolean("drawer_wake_glow", false)
+
+    fun setUseDrawerWakeGlow(value: Boolean) {
+        prefs.edit().putBoolean("drawer_wake_glow", value).apply()
+    }
+
     fun setEnabled(value: Boolean) {
         Settings.Secure.putInt(context.contentResolver, AssistantProtocol.ENABLED, if (value) 1 else 0)
     }

@@ -1461,6 +1461,7 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
         float shadeExpandedFraction = mBarState == KEYGUARD
                 ? getLockscreenShadeDragProgress()
                 : mShadeExpandedFraction;
+        // Clipping determines mVisible. Publish one complete sample after it has been resolved.
         mShadeHeaderController.setPanelExpansion(
                 mVisible || (dualShade && mShadeExpandedFraction > 0f),
                 dualShade ? mShadeExpandedHeight : 0f, shadeExpandedFraction,

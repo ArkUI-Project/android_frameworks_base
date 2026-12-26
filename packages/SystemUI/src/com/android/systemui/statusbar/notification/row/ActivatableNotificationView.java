@@ -40,11 +40,11 @@ import android.view.animation.Interpolator;
 
 import androidx.annotation.VisibleForTesting;
 import com.android.app.animation.Interpolators;
+import com.android.internal.graphics.ColorUtils;
 import com.android.internal.jank.InteractionJankMonitor;
 import com.android.internal.jank.InteractionJankMonitor.Configuration;
 import com.android.systemui.Flags;
 import com.android.systemui.Gefingerpoken;
-import com.android.systemui.common.shared.colors.SurfaceEffectColors;
 import com.android.systemui.res.R;
 import com.android.systemui.shade.TouchLogger;
 import com.android.systemui.statusbar.NotificationShelf;
@@ -71,6 +71,12 @@ public abstract class ActivatableNotificationView extends ExpandableOutlineView 
      * or {@link #setOverrideTintColor(int, float)}.
      */
     protected static final int NO_COLOR = 0;
+    /**
+     * High-fill-opacity glass tint alphas layered over per-card {@code BackgroundBlurDrawable}
+     * blur so notifications stay richly filled and readable while preserving frosted glass depth.
+     */
+    private static final int GLASS_FILL_ALPHA_LIGHT = 216;
+    private static final int GLASS_FILL_ALPHA_DARK = 208;
     /**
      * The content of the view should start showing at animation progress value of
      * #ALPHA_APPEAR_START_FRACTION.
@@ -150,9 +156,20 @@ public abstract class ActivatableNotificationView extends ExpandableOutlineView 
         mAppearAnimationFraction = fraction;
     }
 
+    static int resolveGlassNormalColor(Context context) {
+        final boolean isNight = (context.getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        final int baseColor = context.getColor(isNight
+                ? com.android.internal.R.color.materialColorSurfaceContainer
+                : com.android.internal.R.color.materialColorSurfaceContainerLow);
+        return ColorUtils.setAlphaComponent(
+                baseColor, isNight ? GLASS_FILL_ALPHA_DARK : GLASS_FILL_ALPHA_LIGHT);
+    }
+
     protected void updateColors() {
         if (notificationRowTransparency()) {
-            mNormalColor = SurfaceEffectColors.surfaceEffect1(getContext());
+            mNormalColor = resolveGlassNormalColor(mContext);
             mOpaqueColor = mContext.getColor(
                     com.android.internal.R.color.materialColorSurfaceContainer);
         } else {
@@ -201,6 +218,7 @@ public abstract class ActivatableNotificationView extends ExpandableOutlineView 
     protected void onFinishInflate() {
         super.onFinishInflate();
         mBackgroundNormal = findViewById(R.id.backgroundNormal);
+        mBackgroundNormal.setBlurSupported(mIsBlurSupported);
         mFakeShadow = findViewById(R.id.fake_shadow);
         mShadowHidden = mFakeShadow.getVisibility() != VISIBLE;
         initBackground();
@@ -362,13 +380,24 @@ public abstract class ActivatableNotificationView extends ExpandableOutlineView 
         }
         boolean usedTransparentBackground = usesTransparentBackground();
         mIsBlurSupported = isBlurSupported;
+        if (mBackgroundNormal != null) {
+            mBackgroundNormal.setBlurSupported(isBlurSupported);
+        }
         if (usedTransparentBackground != usesTransparentBackground()) {
             updateBackgroundTint();
         }
     }
 
     protected boolean usesTransparentBackground() {
-        return mIsBlurSupported && notificationRowTransparency() && !mOnKeyguard;
+        return mIsBlurSupported && notificationRowTransparency();
+    }
+
+    @Override
+    public void setAlpha(float alpha) {
+        super.setAlpha(alpha);
+        if (mBackgroundNormal != null) {
+            mBackgroundNormal.updateBlurAlpha();
+        }
     }
 
     @Override
