@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+
+android_library {
+    name: "ArkUIWidgets",
+    manifest: "AndroidManifest.xml",
+    srcs: ["src/**/*.java"],
+    sdk_version: "current",
+    min_sdk_version: "23",
+    // The host app supplies its existing Material runtime.
+    libs: ["com.google.android.material_material"],
+    licenses: ["Android-Apache-2.0"],
+}
