@@ -1520,7 +1520,8 @@ public class ResourcesImpl {
             return null;
         }
         final ApplicationInfo info = app.getApplicationInfo();
-        if (info.longVersionCode != 212610 || info.nativeLibraryDir == null) {
+        if ((info.longVersionCode != 212610 && info.longVersionCode != 212670)
+                || info.nativeLibraryDir == null) {
             return null;
         }
 
