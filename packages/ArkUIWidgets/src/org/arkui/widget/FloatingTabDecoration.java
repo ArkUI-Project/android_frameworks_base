@@ -3,29 +3,42 @@
  */
 package org.arkui.widget;
 
+import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.DecelerateInterpolator;
+import android.view.ViewOutlineProvider;
 
-/** Capsule container + selected pill decoration for custom bottom navigation views. */
+/** Elevated capsule + spring-animated selected pill for custom bottom navigation views. */
 public final class FloatingTabDecoration {
+    private static final long SPRING_DURATION_MS = 440L;
+    private static final float SPRING_OMEGA = 20f;
+    private static final float CAPSULE_SIDE_MARGIN_DP = 24f;
+    private static final float CAPSULE_BOTTOM_MARGIN_DP = 8f;
+    private static final float PILL_VERTICAL_GAP_DP = 8f;
+
+    private static final TimeInterpolator SPRING = input -> {
+        double x = input * (SPRING_DURATION_MS / 1000.0) * SPRING_OMEGA;
+        return (float) (1.0 - (1.0 + x) * Math.exp(-x));
+    };
+
     private final ViewGroup mHost;
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Rect mItemRect = new Rect();
     private final RectF mCapsule = new RectF();
+    private final RectF mLastCapsule = new RectF();
     private final RectF mTarget = new RectF();
     private final RectF mIndicator = new RectF();
     private final int mSurface;
     private final int mSelection;
-    private final int mOutline;
     private final int mSelectedContent;
     private final int mContent;
     private ValueAnimator mAnimation;
@@ -33,31 +46,48 @@ public final class FloatingTabDecoration {
     public FloatingTabDecoration(ViewGroup host) {
         mHost = host;
         Context context = host.getContext();
+        int surfaceAttr = themeAttribute(context, "colorSurfaceContainerHighest");
+        if (surfaceAttr == 0) {
+            surfaceAttr = themeAttribute(context, "colorSurfaceContainerHigh");
+        }
         TypedArray t = context.obtainStyledAttributes(new int[] {
-                themeAttribute(context, "colorSurfaceContainerHigh"),
-                themeAttribute(context, "colorSecondaryContainer"),
-                themeAttribute(context, "colorOutlineVariant"),
-                themeAttribute(context, "colorOnSecondaryContainer"),
+                surfaceAttr,
+                themeAttribute(context, "colorPrimary"),
+                themeAttribute(context, "colorOnPrimary"),
                 themeAttribute(context, "colorOnSurfaceVariant"),
                 android.R.attr.colorBackground,
-                android.R.attr.colorAccent,
                 android.R.attr.textColorPrimary,
+                android.R.attr.colorAccent,
                 android.R.attr.textColorSecondary
         });
         try {
-            int background = t.getColor(5, Color.WHITE);
-            int primary = t.getColor(7, Color.BLACK);
-            int accent = t.getColor(6, primary);
-            mSurface = t.getColor(0, blend(background, primary, 0.09f));
-            mSelection = t.getColor(1, blend(mSurface, accent, 0.25f));
-            mOutline = t.getColor(2, blend(mSurface, primary, 0.20f));
-            mSelectedContent = t.getColor(3, primary);
-            mContent = t.getColor(4, t.getColor(8, primary));
+            int background = t.getColor(4, Color.WHITE);
+            int foreground = t.getColor(5, Color.BLACK);
+            int accent = t.getColor(6, foreground);
+            int secondary = t.getColor(7, foreground);
+            mSurface = t.getColor(0, blend(background, foreground, 0.09f));
+            mSelection = t.getColor(1, accent);
+            mSelectedContent = t.getColor(2, contrastFor(mSelection));
+            mContent = t.getColor(3, secondary);
         } finally {
             t.recycle();
         }
         host.setBackground(null);
-        host.setElevation(dp(4));
+        host.setElevation(dp(6));
+        host.setClipToOutline(false);
+        host.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                updateCapsule();
+                if (mCapsule.width() > 0f && mCapsule.height() > 0f) {
+                    outline.setRoundRect(Math.round(mCapsule.left), Math.round(mCapsule.top),
+                            Math.round(mCapsule.right), Math.round(mCapsule.bottom),
+                            mCapsule.height() / 2f);
+                } else {
+                    outline.setEmpty();
+                }
+            }
+        });
     }
 
     private static int themeAttribute(Context context, String name) {
@@ -73,6 +103,12 @@ public final class FloatingTabDecoration {
                 Math.round(Color.blue(from) * inv + Color.blue(to) * ratio));
     }
 
+    private static int contrastFor(int color) {
+        double luminance = (0.299 * Color.red(color) + 0.587 * Color.green(color)
+                + 0.114 * Color.blue(color)) / 255.0;
+        return luminance > 0.5 ? blend(color, Color.BLACK, 0.78f) : Color.WHITE;
+    }
+
     public int dp(float value) {
         return Math.round(value * mHost.getResources().getDisplayMetrics().density);
     }
@@ -86,7 +122,8 @@ public final class FloatingTabDecoration {
     }
 
     public int contentWidth(int availableWidth) {
-        return Math.min(dp(480), Math.max(0, availableWidth - dp(32)));
+        return Math.min(dp(480),
+                Math.max(0, availableWidth - dp(CAPSULE_SIDE_MARGIN_DP * 2f)));
     }
 
     private void updateCapsule() {
@@ -97,9 +134,14 @@ public final class FloatingTabDecoration {
         float left = padLeft + (available - width) / 2f;
         float right = left + width;
         float top = mHost.getPaddingTop();
-        float bottom = mHost.getHeight() - mHost.getPaddingBottom() - dp(8);
-        if (bottom <= top) bottom = mHost.getHeight();
+        float bottom = mHost.getHeight() - mHost.getPaddingBottom()
+                - dp(CAPSULE_BOTTOM_MARGIN_DP);
+        if (bottom < top) bottom = top;
         mCapsule.set(left, top, right, bottom);
+        if (!same(mLastCapsule, mCapsule)) {
+            mLastCapsule.set(mCapsule);
+            if (mHost.isAttachedToWindow()) mHost.invalidateOutline();
+        }
     }
 
     public boolean hit(float x, float y) {
@@ -120,10 +162,6 @@ public final class FloatingTabDecoration {
         mPaint.setStyle(Paint.Style.FILL);
         mPaint.setColor(mSurface);
         canvas.drawRoundRect(mCapsule, radius, radius, mPaint);
-        mPaint.setStyle(Paint.Style.STROKE);
-        mPaint.setStrokeWidth(dp(1));
-        mPaint.setColor(mOutline);
-        canvas.drawRoundRect(mCapsule, radius, radius, mPaint);
 
         if (selected == null || selected.getVisibility() != View.VISIBLE
                 || selected.getWidth() == 0) {
@@ -134,11 +172,11 @@ public final class FloatingTabDecoration {
         }
         mItemRect.set(0, 0, selected.getWidth(), selected.getHeight());
         mHost.offsetDescendantRectToMyCoords(selected, mItemRect);
-        float inset = dp(4);
-        float left = Math.max(mCapsule.left + inset, mItemRect.left + inset);
-        float right = Math.min(mCapsule.right - inset, mItemRect.right - inset);
-        float top = Math.max(mCapsule.top + inset, mItemRect.top + inset);
-        float bottom = Math.min(mCapsule.bottom - inset, mItemRect.bottom - inset);
+        float vInset = dp(PILL_VERTICAL_GAP_DP);
+        float left = Math.max(mCapsule.left, mItemRect.left);
+        float right = Math.min(mCapsule.right, mItemRect.right);
+        float top = Math.max(mCapsule.top + vInset, mItemRect.top + vInset);
+        float bottom = Math.min(mCapsule.bottom - vInset, mItemRect.bottom - vInset);
         if (right <= left || bottom <= top) {
             stop();
             mTarget.setEmpty();
@@ -175,10 +213,10 @@ public final class FloatingTabDecoration {
         final RectF start = new RectF(mIndicator);
         final RectF end = new RectF(mTarget);
         ValueAnimator animation = ValueAnimator.ofFloat(0f, 1f);
-        animation.setDuration(180);
-        animation.setInterpolator(new DecelerateInterpolator());
+        animation.setDuration(SPRING_DURATION_MS);
+        animation.setInterpolator(SPRING);
         animation.addUpdateListener(a -> {
-            float f = (float) a.getAnimatedValue();
+            float f = a.getAnimatedFraction();
             mIndicator.set(
                     start.left + (end.left - start.left) * f,
                     start.top + (end.top - start.top) * f,
