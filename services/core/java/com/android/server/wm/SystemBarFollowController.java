@@ -38,6 +38,7 @@ final class SystemBarFollowController {
     private static final long STATUS_RESTORE_FADE_IN_MS = 220L;
 
     private final WindowManagerService mService;
+    private boolean mHideImeBar;
     private int mGeneration;
     private SurfaceControl mFadingHandle;
     private SurfaceControl mFadingStatusSurface;
@@ -79,6 +80,9 @@ final class SystemBarFollowController {
         mService.mContext.registerReceiverForAllUsers(new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
                 synchronized (mService.mGlobalLock) {
+                    if (Intent.ACTION_USER_SWITCHED.equals(intent.getAction())) {
+                        refreshImeBarSetting();
+                    }
                     restoreStatusBar();
                     cancelFade();
                 }
@@ -101,6 +105,35 @@ final class SystemBarFollowController {
                 android.os.UserHandle.USER_ALL);
         mService.mContext.getContentResolver().registerContentObserver(Settings.Global.getUriFor(
                 Settings.Global.TRANSITION_ANIMATION_SCALE), false, observer);
+        mService.mContext.getContentResolver().registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.ARKUI_HIDE_IME_BAR), false,
+                new ContentObserver(mService.mH) {
+                    @Override public void onChange(boolean selfChange) {
+                        synchronized (mService.mGlobalLock) {
+                            refreshImeBarSetting();
+                        }
+                    }
+                }, android.os.UserHandle.USER_ALL);
+        synchronized (mService.mGlobalLock) {
+            refreshImeBarSetting();
+        }
+    }
+
+    private void refreshImeBarSetting() {
+        boolean hide = Settings.Secure.getIntForUser(mService.mContext.getContentResolver(),
+                Settings.Secure.ARKUI_HIDE_IME_BAR, 0, mService.mCurrentUserId) != 0;
+        if (mHideImeBar == hide) return;
+        mHideImeBar = hide;
+        DisplayContent display = mService.getDefaultDisplayContentLocked();
+        if (display != null) {
+            display.getInsetsPolicy().updateBarControlTarget(display.mCurrentFocus);
+            display.getInsetsStateController().notifyInsetsChanged();
+        }
+    }
+
+    boolean hideImeBar(DisplayContent display) {
+        return mHideImeBar && display.getDisplayId() == DEFAULT_DISPLAY
+                && SystemBarFollowSettings.isGestureNavigation(display.getDisplayUiContext());
     }
 
     /** Called under the WM lock after validating the default display's shade window. */

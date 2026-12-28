@@ -19,7 +19,7 @@ public final class SmallWindowSettings {
 
     public static int getMode(Context context) {
         return getChoice(context, Settings.System.ARKUI_SMALL_WINDOW_MODE,
-                MODE_FLYME, MODE_HYPEROS);
+                MODE_HYPEROS, MODE_HYPEROS);
     }
 
     public static boolean isHyperOsMode(Context context) {
@@ -52,7 +52,7 @@ public final class SmallWindowSettings {
 
     public static boolean isNotificationDragEnabled(Context context) {
         return isEnabled(context) && getBoolean(context,
-                Settings.System.ARKUI_SMALL_WINDOW_NOTIFICATION_DRAG, false,
+                Settings.System.ARKUI_SMALL_WINDOW_NOTIFICATION_DRAG, true,
                 UserHandle.USER_CURRENT);
     }
 

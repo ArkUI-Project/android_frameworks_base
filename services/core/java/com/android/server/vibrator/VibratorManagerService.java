@@ -83,6 +83,7 @@ import android.util.SparseArray;
 import android.util.proto.ProtoOutputStream;
 import android.view.HapticFeedbackConstants;
 
+import com.android.internal.arkui.FuxiHaptics;
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.app.IBatteryStats;
@@ -199,6 +200,7 @@ public class VibratorManagerService extends IVibratorManagerService.Stub {
     @Nullable private SparseArray<VibratorInfo> mVibratorInfos;
     @GuardedBy("mLock")
     @Nullable private VibratorInfo mCombinedVibratorInfo;
+    private volatile boolean mFuxiWaveformsAvailable;
     @GuardedBy("mLock")
     @Nullable private HapticFeedbackVibrationProvider mHapticFeedbackVibrationProvider;
 
@@ -379,6 +381,8 @@ public class VibratorManagerService extends IVibratorManagerService.Stub {
                     infos[i] = mVibratorInfos.valueAt(i);
                 }
                 mCombinedVibratorInfo = VibratorInfoFactory.create(/* id= */ -1, infos);
+                mFuxiWaveformsAvailable = FuxiHaptics.SUPPORTED
+                        && FuxiHaptics.hasWaveforms(mCombinedVibratorInfo);
             }
 
             mVibrationSettings.onSystemReady();
@@ -570,7 +574,8 @@ public class VibratorManagerService extends IVibratorManagerService.Stub {
             return null;
         }
         return performHapticFeedbackWithEffect(uid, deviceId, opPkg, constant, reason, token,
-                hapticVibrationProvider.getVibration(constant, usage),
+                adaptTouchFeedback(deviceId, constant,
+                        hapticVibrationProvider.getVibration(constant, usage)),
                 hapticVibrationProvider.getVibrationAttributes(constant, usage, flags, privFlags));
     }
 
@@ -638,6 +643,56 @@ public class VibratorManagerService extends IVibratorManagerService.Stub {
         return vibrateInternal(uid, deviceId, opPkg, effect, attrs, reason, token);
     }
 
+    @Nullable
+    private FuxiHaptics fuxiProfile(int deviceId) {
+        if (!mFuxiWaveformsAvailable || deviceId != Context.DEVICE_ID_DEFAULT) return null;
+        return mVibrationSettings.getFuxiHaptics();
+    }
+
+    @Nullable
+    private VibrationEffect adaptTouchFeedback(int deviceId, int constant,
+            @Nullable VibrationEffect original) {
+        FuxiHaptics profile = fuxiProfile(deviceId);
+        return profile == null ? original : profile.feedback(constant, original);
+    }
+
+    @VisibleForTesting
+    static CombinedVibration adaptShortPulse(@Nullable FuxiHaptics profile, String pkg,
+            CombinedVibration effect, VibrationAttributes attrs) {
+        boolean ime = attrs.getUsage() == VibrationAttributes.USAGE_IME_FEEDBACK;
+        if (profile == null || !profile.enabled
+                || (!ime && attrs.getUsage() != VibrationAttributes.USAGE_TOUCH)
+                || !(effect instanceof CombinedVibration.Mono mono)
+                || !(mono.getEffect() instanceof VibrationEffect.Composed composed)
+                || composed.getRepeatIndex() >= 0 || composed.getSegments().size() != 1
+                || !(composed.getSegments().get(0) instanceof android.os.vibrator.StepSegment step)
+                || step.getFrequencyHz() != 0f || step.getAmplitude() == 0f
+                || step.getDuration() < 1 || step.getDuration() > 55) {
+            return effect;
+        }
+        if (!ime) {
+            if (!profile.apps || pkg == null) return effect;
+            switch (pkg) {
+                case "com.tencent.mm":
+                case "com.ss.android.ugc.aweme":
+                case "com.eg.android.AlipayGphone":
+                case "com.tencent.mobileqq":
+                case "com.xunmeng.pinduoduo":
+                case "com.autonavi.minimap":
+                case "tv.danmaku.bili":
+                    break;
+                case "com.dragon.read":
+                    // Only adapt brief taps. Preserve longer reading feedback.
+                    if (step.getDuration() > 15) return effect;
+                    break;
+                default:
+                    return effect;
+            }
+        }
+        return CombinedVibration.createParallel(
+                profile.shortPulse(step.getDuration(), step.getAmplitude(), ime));
+    }
+
     private HalVibration vibrateInternal(int uid, int deviceId, String opPkg,
             @NonNull CombinedVibration effect, @NonNull VibrationAttributes attrs,
             String reason, IBinder token) {
@@ -663,6 +718,9 @@ public class VibratorManagerService extends IVibratorManagerService.Stub {
                 logAndRecordVibrationAttempt(effect, callerInfo, Status.IGNORED_MISSING_PERMISSION);
                 return null;
             }
+        }
+        if (mFuxiWaveformsAvailable) {
+            effect = adaptShortPulse(fuxiProfile(deviceId), opPkg, effect, attrs);
         }
         // Create Vibration.Stats as close to the received request as possible, for tracking.
         SingleVibrationSession session = new SingleVibrationSession(token, callerInfo, effect);

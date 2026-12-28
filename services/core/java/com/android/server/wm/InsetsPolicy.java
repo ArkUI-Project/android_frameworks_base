@@ -506,9 +506,17 @@ class InsetsPolicy {
             InsetsState state = originalState;
             // If navigation bar is not hidden by IME, IME should always receive visible
             // navigation bar insets.
-            final boolean navVisible = !mHideNavBarForKeyboard;
+            final boolean hideImeBar = hideGestureImeBar();
+            final boolean navVisible = !mHideNavBarForKeyboard && !hideImeBar;
             for (int i = originalState.sourceSize() - 1; i >= 0; i--) {
                 final InsetsSource source = originalState.sourceAt(i);
+                // Some IMEs use stable insets even when the bar is hidden. Only remove the
+                // navigation source in the IME copy. Keep cutout and gesture sources intact.
+                if (hideImeBar && source.getType() == Type.navigationBars()) {
+                    if (state == originalState && copyState) state = new InsetsState(originalState);
+                    state.removeSource(source.getId());
+                    continue;
+                }
                 if (source.getType() != Type.navigationBars() || source.isVisible() == navVisible) {
                     continue;
                 }
@@ -710,10 +718,17 @@ class InsetsPolicy {
         return target;
     }
 
+    private boolean hideGestureImeBar() {
+        return mDisplayContent.mWmService.mSystemBarFollowController.hideImeBar(mDisplayContent);
+    }
+
     @Nullable
     private InsetsControlTarget getNavControlTargetInner(@Nullable WindowState focusedWin,
             boolean fake) {
         final WindowState imeWin = mDisplayContent.mInputMethodWindow;
+        if (imeWin != null && imeWin.isVisible() && hideGestureImeBar()) {
+            return mHidingPermanentControlTarget;
+        }
         if (imeWin != null && imeWin.isVisible() && !mHideNavBarForKeyboard) {
             // Force showing navigation bar while IME is visible and if navigation bar is not
             // configured to be hidden by the IME.

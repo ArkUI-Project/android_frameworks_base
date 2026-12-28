@@ -331,6 +331,7 @@ public final class ActivityThread extends ClientTransactionHandler
 
     /** @hide */
     public static final String TAG = "ActivityThread";
+    private static final String ALIPAY_PACKAGE_NAME = "com.eg.android.AlipayGphone";
     static final boolean localLOGV = false;
     static final boolean DEBUG_MESSAGES = false;
     /** @hide */
@@ -7822,6 +7823,15 @@ public final class ActivityThread extends ClientTransactionHandler
         return insInfo.nativeLibraryDir;
     }
 
+    private static void disableWebViewForAlipay() {
+        try {
+            WebView.disableWebView();
+            Slog.i(TAG, "Disabled system WebView for Alipay");
+        } catch (RuntimeException e) {
+            Slog.w(TAG, "Unable to disable system WebView for Alipay", e);
+        }
+    }
+
     @UnsupportedAppUsage
     @RavenwoodThrow(comment = "See ActivityThread_ravenwood for initialization on Ravenwood")
     private void handleBindApplication(AppBindData data) {
@@ -8099,6 +8109,12 @@ public final class ActivityThread extends ClientTransactionHandler
 
         long timestampApplicationOnCreateNs = 0;
         try {
+            // Package-only compatibility workaround: Alipay has its own WebView stack
+            // and can crash when the system WebView provider is initialized. Disable
+            // the system WebView before Application.onCreate() or provider startup.
+            if (ALIPAY_PACKAGE_NAME.equals(data.appInfo.packageName)) {
+                disableWebViewForAlipay();
+            }
             // If the app is being launched for full backup or restore, bring it up in
             // a restricted environment with the base application class.
             app = data.info.makeApplicationInner(data.restrictedBackupMode, null);

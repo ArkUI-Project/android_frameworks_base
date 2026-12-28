@@ -1520,14 +1520,13 @@ public class ResourcesImpl {
             return null;
         }
         final ApplicationInfo info = app.getApplicationInfo();
-        if ((info.longVersionCode != 212610 && info.longVersionCode != 212670)
-                || info.nativeLibraryDir == null) {
+        if (info.nativeLibraryDir == null) {
             return null;
         }
 
-        // Alipay 12.12.66.8000 sometimes returns a string from the wrong resource pool.
-        // Use the quick menu layout from its already loaded chat resource bundle, retaining
-        // the bundle's dynamic resource references and the original layout resource ID.
+        // Alipay can return a string from the wrong resource pool when loading the quick
+        // menu layout. Recover it from the already loaded chat resource bundle by package
+        // name only, retaining dynamic resource references and the original layout ID.
         final String archive = info.nativeLibraryDir + "/libmerged-slink-bundles-res.so";
         try {
             final int cookie = mAssets.findCookieForPath(archive);

@@ -6674,6 +6674,13 @@ public final class Settings {
         public static final String LOCK_TO_APP_ENABLED = "lock_to_app_enabled";
 
         /**
+         * Comma-separated package names locked in Recents.
+         * @hide
+         */
+        @Readable
+        public static final String RECENTS_LOCKED_TASKS = "recents_locked_tasks";
+
+        /**
          * I am the lolrus.
          * <p>
          * Nonzero values indicate that the user has a bukkit.
@@ -8605,6 +8612,14 @@ public final class Settings {
         @Readable
         @SuppressLint("NoSettingsProvider")
         public static final String SHOW_IME_WITH_HARD_KEYBOARD = "show_ime_with_hard_keyboard";
+
+        /**
+         * Hide the system keyboard bar in gesture navigation.
+         * @hide
+         */
+        @Readable
+        @SuppressLint("NoSettingsProvider")
+        public static final String ARKUI_HIDE_IME_BAR = "arkui_hide_ime_bar";
 
         /**
          * Whether to enable bounce keys for Physical Keyboard accessibility.

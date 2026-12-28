@@ -1593,6 +1593,9 @@ public class InputMethodService extends AbstractInputMethodService {
                     Settings.Secure.getUriFor(Settings.Secure.SHOW_IME_WITH_HARD_KEYBOARD),
                     false, observer);
             service.getContentResolver().registerContentObserver(
+                    Settings.Secure.getUriFor(Settings.Secure.ARKUI_HIDE_IME_BAR),
+                    false, observer);
+            service.getContentResolver().registerContentObserver(
                     Settings.System.getUriFor(Settings.System.VOLUME_KEY_CURSOR_CONTROL),
                     false, observer);
             return observer;
@@ -1623,6 +1626,10 @@ public class InputMethodService extends AbstractInputMethodService {
 
         @Override
         public void onChange(boolean selfChange, Uri uri) {
+            if (Settings.Secure.getUriFor(Settings.Secure.ARKUI_HIDE_IME_BAR).equals(uri)) {
+                mService.mNavigationBarController.refreshImeBarSetting();
+                return;
+            }
             final Uri showImeWithHardKeyboardUri =
                     Settings.Secure.getUriFor(Settings.Secure.SHOW_IME_WITH_HARD_KEYBOARD);
             if (showImeWithHardKeyboardUri.equals(uri)) {

@@ -24,7 +24,7 @@ class PopUpSettingsConfig {
 
     // Read by window-management and gesture threads; publish immutable snapshots.
     private volatile boolean mEnabled;
-    private volatile int mMode = SmallWindowSettings.MODE_FLYME;
+    private volatile int mMode = SmallWindowSettings.MODE_HYPEROS;
     private volatile boolean mEdgeDockEnabled = true;
     private volatile boolean mEdgeDockForeground = true;
     private volatile boolean mHapticsEnabled = true;

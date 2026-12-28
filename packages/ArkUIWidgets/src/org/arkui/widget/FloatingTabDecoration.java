@@ -66,7 +66,9 @@ public final class FloatingTabDecoration {
             int accent = t.getColor(6, foreground);
             int secondary = t.getColor(7, foreground);
             mSurface = t.getColor(0, blend(background, foreground, 0.09f));
-            mSelection = t.getColor(1, accent);
+            // Dialer's colorPrimary is a neutral surface tone; the floating tab pill
+            // must use the theme accent color instead.
+            mSelection = accent;
             mSelectedContent = t.getColor(2, contrastFor(mSelection));
             mContent = t.getColor(3, secondary);
         } finally {

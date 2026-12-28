@@ -64,6 +64,7 @@ import android.util.SparseArray;
 import android.util.SparseIntArray;
 import android.util.proto.ProtoOutputStream;
 
+import com.android.internal.arkui.FuxiHaptics;
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.server.LocalServices;
@@ -158,6 +159,12 @@ final class VibrationSettings {
 
     private final Object mLock = new Object();
     private final Context mContext;
+    private volatile FuxiHaptics mFuxiHaptics;
+
+    @android.annotation.Nullable
+    FuxiHaptics getFuxiHaptics() {
+        return mFuxiHaptics;
+    }
     @VisibleForTesting
     final SettingsContentObserver mSettingObserver;
     @VisibleForTesting
@@ -289,6 +296,12 @@ final class VibrationSettings {
                 Settings.System.getUriFor(Settings.System.RING_VIBRATION_INTENSITY));
         registerSettingsObserver(
                 Settings.System.getUriFor(Settings.System.KEYBOARD_VIBRATION_ENABLED));
+        if (FuxiHaptics.SUPPORTED) {
+            for (String key : new String[] {FuxiHaptics.ENABLED, FuxiHaptics.APPS,
+                    FuxiHaptics.STYLE, FuxiHaptics.TOUCH, FuxiHaptics.KEYBOARD}) {
+                registerSettingsObserver(Settings.Secure.getUriFor(key));
+            }
+        }
 
         if (mVibrationConfig.ignoreVibrationsOnWirelessCharger()) {
             Intent batteryStatus = mContext.registerReceiver(
@@ -539,6 +552,9 @@ final class VibrationSettings {
 
     private void updateSettings(int userHandle) {
         synchronized (mLock) {
+            if (FuxiHaptics.SUPPORTED) {
+                mFuxiHaptics = new FuxiHaptics(mContext.getContentResolver(), userHandle);
+            }
             mVibrateInputDevices =
                     loadSystemSetting(Settings.System.VIBRATE_INPUT_DEVICES, 0, userHandle) > 0;
             mVibrateOn = loadSystemSetting(Settings.System.VIBRATE_ON, 1, userHandle) > 0;

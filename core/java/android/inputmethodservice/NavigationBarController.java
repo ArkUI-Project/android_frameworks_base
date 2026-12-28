@@ -32,6 +32,8 @@ import android.graphics.Rect;
 import android.graphics.Region;
 import android.inputmethodservice.navigationbar.NavigationBarFrame;
 import android.inputmethodservice.navigationbar.NavigationBarView;
+import android.provider.Settings;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -68,6 +70,8 @@ final class NavigationBarController implements Window.DecorCallback,
     private boolean mDestroyed = false;
 
     private boolean mImeDrawsImeNavBar;
+    private int mRequestedNavButtonFlags;
+    private boolean mHideImeBar;
 
     @Nullable
     private NavigationBarFrame mNavigationBarFrame;
@@ -385,6 +389,7 @@ final class NavigationBarController implements Window.DecorCallback,
     }
 
     void onWindowShown() {
+        refreshImeBarSetting();
         if (!mDestroyed && mImeDrawsImeNavBar && mNavigationBarFrame != null
                 && (mVoiceInput != null) != ImeVoiceInputController.isAvailable(mService)) {
             uninstallNavigationBarFrameIfNecessary();
@@ -419,11 +424,30 @@ final class NavigationBarController implements Window.DecorCallback,
         }
     }
 
+    void refreshImeBarSetting() {
+        if (mDestroyed || mService.mWindow == null) return;
+        if (mHideImeBar != shouldHideImeBar()) {
+            onNavButtonFlagsChanged(mRequestedNavButtonFlags);
+        }
+    }
+
+    private boolean shouldHideImeBar() {
+        return mService.getDisplayId() == Display.DEFAULT_DISPLAY
+                && com.android.internal.arkui.SystemBarFollowSettings.isGestureNavigation(mService)
+                && Settings.Secure.getInt(mService.getContentResolver(),
+                        Settings.Secure.ARKUI_HIDE_IME_BAR, 0) != 0;
+    }
+
     void onNavButtonFlagsChanged(@InputMethodNavButtonFlags int navButtonFlags) {
         if (mDestroyed) {
             return;
         }
 
+        // Keep the requested flags so disabling the setting can restore an open keyboard.
+        // Removing the frame also cancels any active voice input owned by the system strip.
+        mRequestedNavButtonFlags = navButtonFlags;
+        mHideImeBar = shouldHideImeBar();
+        if (mHideImeBar) navButtonFlags = 0;
         final boolean imeDrawsImeNavBar =
                 (navButtonFlags & InputMethodNavButtonFlags.IME_DRAWS_IME_NAV_BAR) != 0;
         final boolean shouldShowImeSwitcherWhenImeIsShown =
