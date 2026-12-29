@@ -145,22 +145,97 @@ public final class FuxiHaptics {
         public final int count;
         public final int gap;
         public final int decay;
+        public final int delayMs;
+        public final int durationMs; // Zero keeps the original actuator primitive.
+        public final int attackPercent;
+        public final int releasePercent;
 
         public Pattern(int wave, int strength, int count, int gap, int decay) {
+            this(wave, strength, count, gap, decay, 0, 0, 0, 0);
+        }
+
+        public Pattern(int wave, int strength, int count, int gap, int decay, int delayMs,
+                int durationMs, int attackPercent, int releasePercent) {
+            this(wave, strength, count, gap, decay, delayMs, durationMs, attackPercent,
+                    releasePercent, null);
+        }
+
+        private final int[] points;
+        public boolean custom() { return points != null; }
+        public int time(int i) { return custom() ? points[i * 2] : durationMs; }
+        public int level(int i) { return custom() ? points[i * 2 + 1] : 100; }
+
+        public Pattern(int wave, int strength, int count, int gap, int decay, int delayMs,
+                int durationMs, int attackPercent, int releasePercent, int[] curve) {
+            points = durationMs > 0 && curve != null && curve.length == 8 ? curve.clone() : null;
+            if (custom()) {
+                for (int i = 0; i < 8; i++) {
+                    points[i] = Math.max(1, Math.min(i % 2 == 0 ? 80 : 100, points[i]));
+                }
+            }
             this.wave = Math.max(1, Math.min(8, wave));
             this.strength = Math.max(5, Math.min(100, strength));
             this.count = Math.max(1, Math.min(4, count));
             this.gap = Math.max(10, Math.min(100, gap));
             this.decay = Math.max(0, Math.min(75, decay));
+            this.delayMs = Math.max(0, Math.min(50, delayMs));
+            this.durationMs = Math.max(0, Math.min(80, durationMs));
+            this.attackPercent = Math.max(0, Math.min(45, attackPercent));
+            this.releasePercent = Math.max(0, Math.min(45, releasePercent));
+        }
+
+        public int pulseMs() {
+            return durationMs == 0 ? DURATIONS[wave] : durationMs;
+        }
+
+        public int totalMs() {
+            int total = delayMs + (count - 1) * gap;
+            for (int i = 0; i < count; i++) total += custom() ? time(i) : pulseMs();
+            return total;
+        }
+
+        JSONObject describe() throws JSONException {
+            return new JSONObject().put("curve", custom() ? new JSONArray(points) : null)
+                    .put("mode", durationMs == 0 ? "primitive" : "timed")
+                    .put("primitiveId", durationMs == 0 ? wave : 0)
+                    .put("strengthPercent", strength).put("count", count)
+                    .put("gapMs", gap).put("decayPercent", decay).put("delayMs", delayMs)
+                    .put("pulseMs", pulseMs()).put("totalMs", totalMs())
+                    .put("attackPercent", durationMs == 0 ? 0 : attackPercent)
+                    .put("releasePercent", durationMs == 0 ? 0 : releasePercent);
         }
 
         JSONArray encode() {
-            return new JSONArray().put(wave).put(strength).put(count).put(gap).put(decay);
+            JSONArray out = new JSONArray().put(wave).put(strength).put(count).put(gap).put(decay)
+                    .put(delayMs).put(durationMs).put(attackPercent).put(releasePercent);
+            if (custom()) for (int value : points) out.put(value);
+            return out;
         }
     }
 
+    private final java.util.TreeMap<String, Action> mappings = new java.util.TreeMap<>();
+
+    public java.util.Map<String, Action> mappings() {
+        return java.util.Collections.unmodifiableMap(mappings);
+    }
+
+    public String mapApp(String pkg, Action action) throws JSONException {
+        JSONObject data = new JSONObject(serialize(null, null, false));
+        if (action == null) data.remove("@" + pkg);
+        else {
+            if (action.keyboard() || !validPackage(pkg)
+                    || (mappings.size() >= 32 && !mappings.containsKey(pkg))) throw new JSONException("App");
+            data.put("@" + pkg, action.name());
+        }
+        return data.toString();
+    }
+
+    private static boolean validPackage(String pkg) {
+        return pkg.length() <= 150 && pkg.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+");
+    }
+
     private void readPatterns(String data) {
-        if (data == null || data.length() > 8192) return;
+        if (data == null || data.length() > 16384) return;
         // Only accept a flat object of integer arrays. Bound nesting before JSONTokener.
         int depth = 0;
         for (int i = 0; i < data.length(); i++) {
@@ -172,15 +247,26 @@ public final class FuxiHaptics {
         if (depth != 0) return;
         try {
             JSONObject obj = new JSONObject(data);
+            for (java.util.Iterator<String> it = obj.keys(); it.hasNext() && mappings.size() < 32;) {
+                String key = it.next();
+                if (!key.startsWith("@") || !validPackage(key.substring(1))) continue;
+                for (Action action : ACTIONS) {
+                    if (!action.keyboard() && action.name().equals(obj.optString(key))) {
+                        mappings.put(key.substring(1), action);
+                    }
+                }
+            }
             for (Action action : ACTIONS) {
                 JSONArray a = obj.optJSONArray(action.name());
-                if (a == null || a.length() != 5) continue;
-                if (a.opt(0) instanceof Integer && a.opt(1) instanceof Integer
-                        && a.opt(2) instanceof Integer && a.opt(3) instanceof Integer
-                        && a.opt(4) instanceof Integer) {
-                    overrides[action.ordinal()] = new Pattern(a.getInt(0), a.getInt(1),
-                            a.getInt(2), a.getInt(3), a.getInt(4));
-                }
+                if (a == null || (a.length() != 5 && a.length() != 9 && a.length() != 17)) continue;
+                boolean valid = true;
+                for (int i = 0; i < a.length(); i++) valid &= a.opt(i) instanceof Integer;
+                if (!valid) continue;
+                overrides[action.ordinal()] = new Pattern(a.getInt(0), a.getInt(1),
+                        a.getInt(2), a.getInt(3), a.getInt(4), a.optInt(5), a.optInt(6),
+                        a.optInt(7), a.optInt(8), a.length() == 17 ? new int[] {
+                            a.getInt(9), a.getInt(10), a.getInt(11), a.getInt(12),
+                            a.getInt(13), a.getInt(14), a.getInt(15), a.getInt(16)} : null);
             }
         } catch (JSONException ignored) {
             // Missing or malformed settings use the built-in defaults.
@@ -204,6 +290,72 @@ public final class FuxiHaptics {
         return serialize(target, value, false);
     }
 
+    public static FuxiHaptics importProfile(String json) throws JSONException {
+        if (json.length() > 65536) throw new JSONException("Size");
+        int depth = 0;
+        for (int i = 0; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (c == '[' || c == '{') depth++;
+            if (c == ']' || c == '}') depth--;
+            if (depth < 0 || depth > 5 || c == '\\') throw new JSONException("Structure");
+        }
+        JSONObject root = new JSONObject(json);
+        if (depth != 0 || root.getInt("version") != 2 || !"fuxi".equals(root.getString("device"))) {
+            throw new JSONException("Profile");
+        }
+        JSONObject rows = root.getJSONObject("patterns");
+        JSONObject raw = new JSONObject();
+        JSONObject saved = root.optJSONObject("overrides");
+        JSONObject map = root.optJSONObject("appMap");
+        FuxiHaptics base = new FuxiHaptics(root.getBoolean("enabled"), root.getBoolean("apps"),
+                root.getInt("style"), root.getInt("touch"), root.getInt("keyboard"));
+        if (base.style != root.getInt("style") || base.touch != root.getInt("touch")
+                || base.keyboard != root.getInt("keyboard")) throw new JSONException("Range");
+        for (Action a : ACTIONS) {
+            JSONObject row = rows.getJSONObject(a.name());
+            boolean timed = "timed".equals(row.getString("mode"));
+            JSONArray curve = row.optJSONArray("curve");
+            int[] points = null;
+            if (curve != null) {
+                if (!timed || curve.length() != 8) throw new JSONException("Curve");
+                points = new int[8];
+                for (int i = 0; i < 8; i++) points[i] = curve.getInt(i);
+            }
+            Pattern p = new Pattern(timed ? 1 : row.getInt("primitiveId"),
+                    row.getInt("strengthPercent"), row.getInt("count"), row.getInt("gapMs"),
+                    row.getInt("decayPercent"), row.getInt("delayMs"),
+                    timed ? row.getInt("pulseMs") : 0, row.getInt("attackPercent"),
+                    row.getInt("releasePercent"), points);
+            JSONObject normalized = p.describe();
+            for (java.util.Iterator<String> keys = normalized.keys(); keys.hasNext();) {
+                String k = keys.next();
+                if (!normalized.get(k).toString().equals(row.get(k).toString())) {
+                    throw new JSONException(k);
+                }
+            }
+            if (saved == null || saved.has(a.name())
+                    || !p.encode().toString().equals(base.defaultPattern(a).encode().toString())) {
+                raw.put(a.name(), p.encode());
+            }
+        }
+        if (map != null) {
+            if (map.length() > 32) throw new JSONException("Mapping limit");
+            for (java.util.Iterator<String> keys = map.keys(); keys.hasNext();) {
+                String pkg = keys.next();
+                if (!validPackage(pkg)) throw new JSONException("Package");
+                raw.put("@" + pkg, map.getString(pkg));
+            }
+        }
+        FuxiHaptics result = new FuxiHaptics(base.enabled, base.apps, base.style,
+                base.touch, base.keyboard, raw.toString());
+        if (map != null && result.mappings.size() != map.length()) throw new JSONException("App");
+        return result;
+    }
+
+    public String settingsData() {
+        return serialize(null, null, false);
+    }
+
     public String exportProfile() {
         return serialize(null, null, true);
     }
@@ -213,12 +365,18 @@ public final class FuxiHaptics {
             JSONObject patterns = new JSONObject();
             for (Action a : ACTIONS) {
                 Pattern p = full ? get(a) : a == target ? value : overrides[a.ordinal()];
-                if (p != null) patterns.put(a.name(), p.encode());
+                if (p != null) patterns.put(a.name(), full ? p.describe() : p.encode());
+            }
+            JSONObject appsMap = new JSONObject();
+            for (java.util.Map.Entry<String, Action> e : mappings.entrySet()) {
+                if (full) appsMap.put(e.getKey(), e.getValue().name());
+                else patterns.put("@" + e.getKey(), e.getValue().name());
             }
             if (!full) return patterns.toString();
-            return new JSONObject().put("version", 1).put("device", "fuxi")
+            return new JSONObject().put("version", 2).put("device", "fuxi")
                     .put("enabled", enabled).put("apps", apps).put("style", style)
                     .put("touch", touch).put("keyboard", keyboard)
+                    .put("appMap", appsMap).put("overrides", new JSONObject(serialize(null, null, false)))
                     .put("patterns", patterns).toString();
         } catch (JSONException impossible) {
             throw new IllegalStateException(impossible);
@@ -228,12 +386,45 @@ public final class FuxiHaptics {
     public VibrationEffect compose(Action action, Pattern p, float gain) {
         float scale = (action.keyboard() ? keyboard : touch) * p.strength / 10000f
                 * Math.min(1f, Math.max(0f, gain));
+        if (p.durationMs > 0) return timedPulse(p, scale);
         VibrationEffect.Composition result = VibrationEffect.startComposition();
         for (int i = 0; i < p.count; i++) {
-            result.addPrimitive(p.wave, scale, i == 0 ? 0 : p.gap);
+            result.addPrimitive(p.wave, scale, i == 0 ? p.delayMs : p.gap);
             scale *= (100 - p.decay) / 100f;
         }
         return result.compose();
+    }
+
+    // Keep the entire envelope in one non-repeating request, so cancellation and
+    // system intensity policy apply to all taps. No timers or vendor commands.
+    private static VibrationEffect timedPulse(Pattern p, float scale) {
+        long[] times = new long[p.count * 10];
+        int[] levels = new int[times.length];
+        int index = 0;
+        for (int tap = 0; tap < p.count; tap++) {
+            int duration = p.time(tap);
+            int rise = duration * p.attackPercent / 100;
+            int fall = duration * p.releasePercent / 100;
+            int riseSteps = Math.min(4, rise);
+            int fallSteps = Math.min(4, fall);
+            // Keep even a zero initial delay as a separate segment: this is a
+            // complete pattern, not another unprocessed single-step IME request.
+            times[index++] = tap == 0 ? p.delayMs : p.gap;
+            int peak = Math.max(1, Math.round(scale * p.level(tap) * 2.55f));
+            for (int i = 0; i < riseSteps; i++) {
+                times[index] = (i + 1) * rise / riseSteps - i * rise / riseSteps;
+                levels[index++] = Math.max(1, peak * (i + 1) / (riseSteps + 1));
+            }
+            times[index] = duration - rise - fall;
+            levels[index++] = peak;
+            for (int i = 0; i < fallSteps; i++) {
+                times[index] = (i + 1) * fall / fallSteps - i * fall / fallSteps;
+                levels[index++] = Math.max(1, peak * (fallSteps - i) / (fallSteps + 1));
+            }
+            if (!p.custom()) scale *= (100 - p.decay) / 100f;
+        }
+        return VibrationEffect.createWaveform(java.util.Arrays.copyOf(times, index),
+                java.util.Arrays.copyOf(levels, index), -1);
     }
 
     public VibrationEffect feedback(int id, VibrationEffect original) {
@@ -247,6 +438,10 @@ public final class FuxiHaptics {
     public VibrationEffect shortPulse(String pkg, float amplitude, boolean ime) {
         if (!enabled || (!ime && (!apps || pkg == null))) return null;
         float gain = amplitude < 0 ? 1f : amplitude;
+        if (!ime && mappings.containsKey(pkg)) {
+            Action mapped = mappings.get(pkg);
+            return compose(mapped, get(mapped), gain);
+        }
         if (ime) return compose(Action.IME, get(Action.IME), gain);
         for (Action a : ACTIONS) {
             if (pkg.equals(a.pkg)) return compose(a, get(a), gain);

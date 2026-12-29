@@ -26,6 +26,22 @@ public class FuxiHapticsTest {
                 VibrationAttributes.createForUsage(usage));
     }
 
+    @Test
+    public void customPulseAndMapping_roundTrip() throws Exception {
+        FuxiHaptics.Action action = FuxiHaptics.Action.WECHAT;
+        FuxiHaptics.Pattern pattern = new FuxiHaptics.Pattern(1, 80, 3, 12, 0, 2, 8, 20, 25,
+                new int[]{5, 100, 9, 70, 12, 35, 10, 10});
+        FuxiHaptics tuned = new FuxiHaptics(true, true, 0, 80, 55,
+                PROFILE.withChange(action, pattern));
+        String pkg = "org.example.app";
+        FuxiHaptics mapped = new FuxiHaptics(true, true, 0, 80, 55, tuned.mapApp(pkg, action));
+        FuxiHaptics restored = FuxiHaptics.importProfile(mapped.exportProfile());
+        assertThat(restored.shortPulse(pkg, 1f, false).getDuration()).isEqualTo(52L);
+        assertThat(restored.get(action).level(2)).isEqualTo(35);
+        assertThat(restored.get(action).totalMs()).isEqualTo(52);
+        assertThat(restored.mapApp(pkg, null)).isEqualTo(tuned.settingsData());
+    }
+
     private static CombinedVibration tap(int ms) {
         return CombinedVibration.createParallel(VibrationEffect.createOneShot(ms, 255));
     }
@@ -78,6 +94,33 @@ public class FuxiHapticsTest {
         assertThat(bounded.count).isEqualTo(4);
         assertThat(bounded.gap).isEqualTo(10);
         assertThat(bounded.decay).isEqualTo(75);
+    }
+
+    @Test
+    public void timedPattern_preservesDurationAndExportsNamedFields() throws Exception {
+        FuxiHaptics.Pattern p = new FuxiHaptics.Pattern(7, 85, 3, 20, 15, 4, 13, 25, 40);
+        FuxiHaptics.Action a = FuxiHaptics.Action.KEYBOARD_TAP;
+        FuxiHaptics profile = new FuxiHaptics(true, true, 0, 80, 55,
+                PROFILE.withChange(a, p));
+        VibrationEffect effect = profile.compose(a, profile.get(a), 1f);
+        assertThat(effect.getDuration()).isEqualTo(83L);
+        assertThat(p.totalMs()).isEqualTo(83);
+        org.json.JSONObject data = new org.json.JSONObject(profile.exportProfile());
+        assertThat(data.getInt("version")).isEqualTo(2);
+        assertThat(data.getJSONObject("patterns").getJSONObject(a.name())
+                .getInt("pulseMs")).isEqualTo(13);
+        CombinedVibration request = CombinedVibration.createParallel(effect);
+        assertThat(adapt(profile, APP, VibrationAttributes.USAGE_IME_FEEDBACK, request))
+                .isSameInstanceAs(request);
+    }
+
+    @Test
+    public void singleTimedTap_isNotConvertedBackToAnImePrimitive() {
+        FuxiHaptics.Pattern p = new FuxiHaptics.Pattern(1, 90, 1, 50, 0, 0, 6, 0, 0);
+        CombinedVibration request = CombinedVibration.createParallel(
+                PROFILE.compose(FuxiHaptics.Action.IME, p, 1f));
+        assertThat(adapt(PROFILE, APP, VibrationAttributes.USAGE_IME_FEEDBACK, request))
+                .isSameInstanceAs(request);
     }
 
     @Test
