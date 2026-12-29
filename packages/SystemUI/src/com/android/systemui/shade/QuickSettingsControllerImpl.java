@@ -1432,6 +1432,9 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
     void updateExpansion() {
         if (mQs == null) return;
         boolean dualShade = isDualShadeEnabled() && mBarState == SHADE;
+        final float qsExpansionFraction = computeExpansionFraction();
+        final boolean keyguardControlCenter = isDualShadeEnabled() && mBarState == KEYGUARD
+                && qsExpansionFraction > 0f;
         updateSplitEntry();
         updateDualShadeEntryMotion(dualShade);
         mShadeRepository.setLegacySeparatedShadeEnabled(dualShade);
@@ -1445,7 +1448,7 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
         mQsFrame.setVisibility(dualShade && !mDualShadeShowingQs
                 ? View.INVISIBLE : View.VISIBLE);
         mNotificationStackScrollLayoutController.setHiddenForDualShade(
-                dualShade && mDualShadeShowingQs);
+                (dualShade && mDualShadeShowingQs) || keyguardControlCenter);
         final float squishiness;
         if (dualControlCenter || ((isExpandImmediate() || getExpanded()) && !mSplitShadeEnabled)) {
             squishiness = 1;
@@ -1457,7 +1460,6 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
             squishiness = mNotificationStackScrollLayoutController
                     .getNotificationSquishinessFraction();
         }
-        final float qsExpansionFraction = computeExpansionFraction();
         // The separated page reveals the complete QS layout without morphing from QQS.
         // Its panel fraction and clipping still follow the actual drag distance.
         final float adjustedExpansionFraction = mSplitShadeEnabled || dualControlCenter
@@ -1585,8 +1587,8 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
         if (getExpanded()) {
             // A combined-shade release calls back synchronously as its QS animator starts.
             // Keep that animator alive while running the rest of the expansion setup.
-            final boolean keepQsFling = fromQsFling && mBarState == SHADE
-                    && !isDualShadeEnabled() && !mSplitShadeEnabled;
+            final boolean keepQsFling = fromQsFling && !mSplitShadeEnabled
+                    && ((mBarState == SHADE && !isDualShadeEnabled()) || mBarState == KEYGUARD);
             onExpansionStarted(keepQsFling);
         }
         // Since there are QS tiles in the header now, we need to make sure we start listening
@@ -1625,7 +1627,10 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
         final boolean qsVisible = qsExpansionFraction > 0;
         final boolean qsOrQqsVisible = (qqsVisible || qsVisible)
                 && (!isDualShadeEnabled() || mBarState != SHADE || mDualShadeShowingQs);
-        mScrimController.setNotificationsScrimHidden(isDualControlCenterShowing());
+        final boolean keyguardControlCenter = isDualShadeEnabled() && mBarState == KEYGUARD
+                && qsExpansionFraction > 0f;
+        mScrimController.setNotificationsScrimHidden(
+                isDualControlCenterShowing() || keyguardControlCenter);
 
         int bottom = calculateBottomClippingBound(top);
         int left = calculateLeftClippingBound();
@@ -2419,7 +2424,7 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
     private void flingQs(float vel, int type, final Runnable onFinishRunnable,
             boolean isClick) {
         cancelExpansionAnimation();
-        boolean springMotion = mBarState == StatusBarState.SHADE;
+        boolean springMotion = mBarState == StatusBarState.SHADE || mBarState == KEYGUARD;
         if (vel == 0f && springMotion && mExpansionInterruptionTime != 0
                 && android.os.SystemClock.uptimeMillis() - mExpansionInterruptionTime < 100) {
             vel = mInterruptedExpansionVelocity;
