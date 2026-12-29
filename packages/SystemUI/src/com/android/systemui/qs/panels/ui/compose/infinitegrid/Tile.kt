@@ -30,12 +30,14 @@ import android.service.quicksettings.Tile.STATE_UNAVAILABLE
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Arrangement.spacedBy
 import androidx.compose.foundation.layout.Box
@@ -114,6 +116,7 @@ import com.android.systemui.qs.tileimpl.QSTileImpl
 import com.android.systemui.qs.ui.composable.QuickSettingsShade
 import com.android.systemui.qs.ui.compose.borderOnFocus
 import com.android.systemui.res.R
+import com.android.systemui.shade.ui.GlassTint
 import kotlinx.coroutines.CoroutineScope
 
 @Composable
@@ -217,7 +220,7 @@ fun ContentScope.Tile(
         val isPressed = activeInteractionSource.collectIsPressedAsState().value && isClickable
 
         // TODO(b/361789146): Draw the shapes instead of clipping
-        val tileShape by TileDefaults.animateTileShapeAsState(uiState.state, isPressed)
+        val tileShape by TileDefaults.animateTileShapeAsState(isPressed)
         val animatedColor by
             animateColorAsState(
                 colors.background,
@@ -346,7 +349,7 @@ fun ContentScope.Tile(
                             },
                     )
                 } else {
-                    val iconShape by TileDefaults.animateIconShapeAsState(uiState.state, isPressed)
+                    val iconShape by TileDefaults.animateIconShapeAsState(isPressed)
                     val secondaryClick: (() -> Unit)? =
                         {
                                 hapticsViewModel?.setTileInteractionState(
@@ -387,7 +390,12 @@ private fun TileExpandable(
     content: @Composable (Expandable) -> Unit,
 ) {
     Expandable(
-        controller = rememberExpandableController(color = color, shape = shape),
+        controller =
+            rememberExpandableController(
+                color = color,
+                shape = shape,
+                borderStroke = TileGlass.rim(),
+            ),
         modifier = modifier.clip(shape).verticalSquish(squishiness),
         useModifierBasedImplementation = true,
     ) {
@@ -434,7 +442,7 @@ fun LargeStaticTile(
 
     Box(
         modifier
-            .clip(TileDefaults.animateTileShapeAsState(state = uiState.state).value)
+            .clip(TileDefaults.animateTileShapeAsState().value)
             .background(colors.background)
             .height(TileHeight)
             .largeTilePadding()
@@ -509,11 +517,38 @@ data class TileColors(
     val icon: Color,
 )
 
+/** The glass of the notification cards, see ActivatableNotificationView and NotificationBackgroundView. */
+object TileGlass {
+    // The cards are blurred once more by the compositor and look clearer than their own alpha
+    // (216 and 208 of 255). These values give the same colour as a card on the same spot.
+    private const val FILL_ALPHA_LIGHT = 0.66f
+    private const val FILL_ALPHA_DARK = 0.50f
+    private val RimWidth = 0.75.dp
+    private val RimLight = Color(0x80FFFFFF)
+    private val RimDark = Color(0x24FFFFFF)
+
+    @Composable
+    @ReadOnlyComposable
+    fun fill(): Color =
+        if (isSystemInDarkTheme()) {
+            MaterialTheme.colorScheme.surfaceContainer.copy(
+                alpha = GlassTint.cardAlpha(FILL_ALPHA_DARK)
+            )
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow.copy(
+                alpha = GlassTint.cardAlpha(FILL_ALPHA_LIGHT)
+            )
+        }
+
+    @Composable
+    @ReadOnlyComposable
+    fun rim(): BorderStroke =
+        BorderStroke(RimWidth, if (isSystemInDarkTheme()) RimDark else RimLight)
+}
+
 private object TileDefaults {
-    val ActiveIconCornerRadius = 12.dp
-    val ActiveTileCornerRadius = 16.dp
-    val PressedTileCornerRadius = 12.dp
-    val PressedIconCornerRadius = 10.dp
+    val PressedTileCornerRadius = 22.dp
+    val PressedIconCornerRadius = 16.dp
 
     /** An active tile uses the active color as background */
     @Composable
@@ -532,7 +567,7 @@ private object TileDefaults {
     @ReadOnlyComposable
     fun activeDualTargetTileColors(): TileColors =
         TileColors(
-            background = LocalAndroidColorScheme.current.surfaceEffect1,
+            background = TileGlass.fill(),
             iconBackground = MaterialTheme.colorScheme.primary,
             label = MaterialTheme.colorScheme.onSurface,
             secondaryLabel = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
@@ -543,7 +578,7 @@ private object TileDefaults {
     @ReadOnlyComposable
     fun inactiveDualTargetTileColors(): TileColors =
         TileColors(
-            background = LocalAndroidColorScheme.current.surfaceEffect1,
+            background = TileGlass.fill(),
             iconBackground = LocalAndroidColorScheme.current.surfaceEffect2,
             label = MaterialTheme.colorScheme.onSurface,
             secondaryLabel = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
@@ -554,7 +589,7 @@ private object TileDefaults {
     @ReadOnlyComposable
     fun inactiveTileColors(): TileColors =
         TileColors(
-            background = LocalAndroidColorScheme.current.surfaceEffect1,
+            background = TileGlass.fill(),
             iconBackground = Color.Transparent,
             label = MaterialTheme.colorScheme.onSurface,
             secondaryLabel = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
@@ -601,13 +636,11 @@ private object TileDefaults {
 
     @Composable
     fun animateIconShapeAsState(
-        state: Int,
         pressed: Boolean = false,
     ): State<RoundedCornerShape> {
         return animateShapeAsState(
-            state = state,
             pressed = pressed,
-            activeCornerRadius = ActiveIconCornerRadius,
+            cornerRadius = CommonTileDefaults.IconCornerRadius,
             pressedCornerRadius = PressedIconCornerRadius,
             label = "QSTileCornerRadius",
         )
@@ -615,13 +648,11 @@ private object TileDefaults {
 
     @Composable
     fun animateTileShapeAsState(
-        state: Int,
         pressed: Boolean = false,
     ): State<RoundedCornerShape> {
         return animateShapeAsState(
-            state = state,
             pressed = pressed,
-            activeCornerRadius = ActiveTileCornerRadius,
+            cornerRadius = InactiveCornerRadius,
             pressedCornerRadius = PressedTileCornerRadius,
             label = "QSTileIconCornerRadius",
         )
@@ -629,18 +660,13 @@ private object TileDefaults {
 
     @Composable
     fun animateShapeAsState(
-        state: Int,
         pressed: Boolean,
-        activeCornerRadius: Dp,
+        cornerRadius: Dp,
         pressedCornerRadius: Dp,
         label: String,
     ): State<RoundedCornerShape> {
-        val targetCorner =
-            when {
-                pressed -> pressedCornerRadius
-                state == STATE_ACTIVE -> activeCornerRadius
-                else -> InactiveCornerRadius
-            }
+        // The state of a tile shows in its colour only, its shape stays the same.
+        val targetCorner = if (pressed) pressedCornerRadius else cornerRadius
         val animatedCornerRadius by
             animateDpAsState(
                 targetValue = targetCorner,

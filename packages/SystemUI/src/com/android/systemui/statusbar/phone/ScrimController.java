@@ -82,6 +82,7 @@ import com.android.systemui.scrim.ScrimView;
 import com.android.systemui.shade.NotificationPanelViewController;
 import com.android.systemui.shade.transition.LargeScreenShadeInterpolator;
 import com.android.systemui.shade.transition.ScrimShadeTransitionController;
+import com.android.systemui.shade.ui.GlassTint;
 import com.android.systemui.shade.ui.ShadeColors;
 import com.android.systemui.statusbar.notification.stack.ViewState;
 import com.android.systemui.statusbar.policy.ConfigurationController;
@@ -146,6 +147,8 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
     public static final int OPAQUE = 2;
     private boolean mClipsQsScrim;
     private boolean mNotificationsScrimHidden;
+    /** Notifications and control centre are pages of their own, with the same background. */
+    private boolean mSeparatedShade;
 
     /**
      * Whether an activity is launching over the lockscreen. During the launch animation, we want to
@@ -441,6 +444,7 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
                 ScrimController.this.onThemeChanged();
             }
         });
+        GlassTint.observe(context, configurationController::notifyThemeChanged);
         mColors = new GradientColors();
         mPrimaryBouncerToDreamingTransitionViewModel = primaryBouncerToDreamingTransitionViewModel;
         mPrimaryBouncerToGoneTransitionViewModel = primaryBouncerToGoneTransitionViewModel;
@@ -1006,6 +1010,16 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
         }
     }
 
+    /**
+     * The notification page of a separated shade shows its cards directly on the shade, like the
+     * control centre does with its tiles.
+     */
+    public void setSeparatedShade(boolean separated) {
+        if (mSeparatedShade == separated) return;
+        mSeparatedShade = separated;
+        if (mState != ScrimState.UNINITIALIZED) applyAndDispatchState();
+    }
+
     @VisibleForTesting
     public boolean getClipQsScrim() {
         return mClipsQsScrim;
@@ -1103,6 +1117,7 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
                 }
                 mBehindTint = mState.getBehindTint();
                 mInFrontAlpha = 0;
+                if (mSeparatedShade) mNotificationsAlpha = 0;
             }
 
             if ((mState == ScrimState.DREAMING || mState == ScrimState.GLANCEABLE_HUB_OVER_DREAM)

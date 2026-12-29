@@ -23,7 +23,7 @@
 
     <!-- The main FG tint for shade header items -->
     <!-- Only applicable when com.android.systemui.shade_header_blur_font_color is enabled -->
-    <color name="shade_header_text_color" android:featureFlag="com.android.systemui.shade_header_blur_font_color">#FFFFFFFF</color>
+    <color name="shade_header_text_color" android:featureFlag="com.android.systemui.shade_header_blur_font_color">@android:color/system_on_surface_dark</color>
     <color name="shade_header_text_color_bg" android:featureFlag="com.android.systemui.shade_header_blur_font_color">#FF000000</color>
 
     <!-- The color of the legacy notifications with customs backgrounds (gingerbread and lollipop.)

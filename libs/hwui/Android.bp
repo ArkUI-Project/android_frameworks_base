@@ -607,6 +607,7 @@ cc_defaults {
         "thread/CommonPool.cpp",
         "utils/Blur.cpp",
         "utils/Color.cpp",
+        "utils/ContinuousCorner.cpp",
         "utils/LinearAllocator.cpp",
         "utils/StringUtils.cpp",
         "utils/StatsUtils.cpp",

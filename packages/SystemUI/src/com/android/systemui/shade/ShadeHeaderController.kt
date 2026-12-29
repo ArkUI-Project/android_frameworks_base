@@ -167,6 +167,9 @@ constructor(
         @VisibleForTesting
         internal val LARGE_SCREEN_HEADER_CONSTRAINT = R.id.large_screen_header_constraint
         private val NOTIFICATION_HEADER_CONSTRAINT = R.id.ark_dual_notification_header_constraint
+        private val STATUS_ROW = R.id.qqs_header_bottom_guideline
+        private const val STATUS_ROW_GAP_DP = 10f
+        private const val STATUS_ROW_EDGE_DP = 1f
 
         @VisibleForTesting internal val DEFAULT_CLOCK_INTENT = Intent(AlarmClock.ACTION_SHOW_ALARMS)
 
@@ -302,17 +305,24 @@ constructor(
     val standaloneLayoutHeight: Int?
         get() = if (standalonePanel) standaloneHeight() else null
 
-    /** Only the separated notification page uses its own header layout. */
+    /**
+     * Both separated pages use the same header, so that the clock, the date and the first card stay
+     * in place between them. A short, wide screen has no room for it above the control centre.
+     */
     fun setStandalonePanel(enabled: Boolean, showingControlCenter: Boolean) {
         val controlCenter = enabled && showingControlCenter
-        val notificationPanel = enabled && !controlCenter
-        if (separatedShadeEnabled == enabled && this.showingControlCenter == controlCenter &&
-            standalonePanel == notificationPanel) return
+        val ownHeader = enabled && (!controlCenter || !largeScreenActive)
+        if (separatedShadeEnabled == enabled && standalonePanel == ownHeader &&
+            this.showingControlCenter == controlCenter) return
+        // Prepare the layout before QS measures its clipping bounds. Keep the current bar
+        // owner until setPanelExpansion supplies this page's actual height and fraction.
         deferPanelTransforms {
             separatedShadeEnabled = enabled
             this.showingControlCenter = controlCenter
-            standalonePanel = notificationPanel
+            standalonePanel = ownHeader
             if (!enabled) {
+                // Give the shared QS page its own rows back.
+                loadConstraints()
                 header.importantForAccessibility = originalHeaderAccessibility
                 header.alpha =
                     ShadeInterpolation.getContentAlpha(shadeExpandedFraction.coerceIn(0f, 1f))
@@ -649,20 +659,25 @@ constructor(
         clock.pivotX = clock.totalPaddingLeft +
             (clock.layout?.takeIf { it.lineCount > 0 }?.getLineLeft(0) ?: 0f)
         clock.pivotY = targetClock.baseline - layoutPositionOnScreen(clock).y
-        val clockMovement = if (showingControlCenter) 0f
+        // Without its own header the control centre has no clock.
+        val hidesClock = showingControlCenter && !standalonePanel
+        val clockMovement = if (hidesClock) 0f
             else progressBetween(progress, 0f, .94f)
         updateClockTypography()
         clock.scaleX = startScale + (1f - startScale) * clockMovement
         clock.scaleY = clock.scaleX
         clock.translationX = (sourceClock.x - targetClock.x) * (1f - clockMovement)
         clock.translationY = (sourceClock.baseline - targetClock.baseline) * (1f - clockMovement)
-        val primaryReveal = 1f - progressBetween(separatedPageTransition, .45f, .98f)
-        clock.alpha = (if (showingControlCenter) 1f - statusClockFade else 1f) * primaryReveal
-        clock.isClickable = nativeClockClickable && !showingControlCenter
-        clock.importantForAccessibility = if (showingControlCenter)
+        // Pages with the same header keep it in place, there is no swap to cover.
+        val primaryReveal = if (hasStatusRow) 1f
+            else 1f - progressBetween(separatedPageTransition, .45f, .98f)
+        clock.alpha = (if (hidesClock) 1f - statusClockFade else 1f) * primaryReveal
+        clock.isClickable = nativeClockClickable && !hidesClock
+        clock.importantForAccessibility = if (hidesClock)
             View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else originalClockAccessibility
 
-        val labelsReveal = 1f - progressBetween(separatedPageTransition, .25f, .85f)
+        val labelsReveal = if (hasStatusRow) 1f
+            else 1f - progressBetween(separatedPageTransition, .25f, .85f)
         val dateStart = if (showingControlCenter) .30f else .48f
         val carrierStart = if (showingControlCenter) .40f else .62f
         date.alpha = progressBetween(progress, dateStart, .85f) * labelsReveal
@@ -679,10 +694,13 @@ constructor(
         val targetCarrierCenterY = carrierPosition.y + mShadeCarrierGroup.height / 2f
         mShadeCarrierGroup.translationY =
             (sourceIcons.centerY - targetCarrierCenterY) * (1f - progress)
-        val iconMovement = if (showingControlCenter) progressBetween(progress, 0f, .88f) else 0f
+        // The row of the header is the row of the status bar: the icons just stay where they are.
+        val iconMovement = if (showingControlCenter && !hasStatusRow) {
+            progressBetween(progress, 0f, .88f)
+        } else 0f
         positionSystemIconGroup(headerSystemIcons, sourceIcons, iconMovement)
         positionSystemIconGroup(privacyContainer, sourceIcons, iconMovement)
-        val iconsAlpha = if (showingControlCenter) 1f
+        val iconsAlpha = if (showingControlCenter || hasStatusRow) 1f
             else 1f - progressBetween(progress, .01f, .24f)
         headerSystemIcons.alpha = if (!privacyChipVisible) iconsAlpha * primaryReveal else 0f
         privacyContainer.alpha = if (privacyChipVisible) iconsAlpha * primaryReveal else 0f
@@ -779,7 +797,7 @@ constructor(
         val textRows = resources.getDimension(R.dimen.ark_dual_notification_clock_height) +
             TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 32f, resources.displayMetrics)
         val spacing = 16 * resources.displayMetrics.density
-        return maxOf(minimum, (textRows + spacing).toInt()) + header.paddingTop
+        return maxOf(minimum, (textRows + spacing).toInt()) + statusRowHeight()
     }
 
     private fun updateStandaloneTypography() {
@@ -793,14 +811,15 @@ constructor(
             R.dimen.ark_dual_notification_clock_size else 0)
         clock.ellipsize = if (standalonePanel) TextUtils.TruncateAt.END else originalClockEllipsize
         mShadeCarrierGroup.updateTextAppearanceAndTint(
-            if (standalonePanel) R.style.TextAppearance_Ark_DualHeader_Carrier
+            if (hasStatusRow) R.style.TextAppearance_Ark_DualHeader_Carrier
             else R.style.TextAppearance_QS_Status, getFgColor(), getBgColor()
         )
         mShadeCarrierGroup.findViewById<TextView>(R.id.no_carrier_text)?.minimumHeight =
-            if (standalonePanel) 0 else (48 * resources.displayMetrics.density).toInt()
+            if (hasStatusRow) 0 else (48 * resources.displayMetrics.density).toInt()
+        mShadeCarrierGroup.setStacked(hasStatusRow)
         updateQQSPaddings()
-        updateStandaloneLargeFontConstraints()
-        val top = if (standalonePanel) standaloneTopInset()
+        // The status row is part of the header, so the header starts at the edge of the screen.
+        val top = if (hasStatusRow) 0
             else statusBarContentInsetsProvider?.getStatusBarContentInsetsForCurrentRotation()?.top ?: 0
         header.setPadding(header.paddingLeft, top, header.paddingRight, header.paddingBottom)
         updateHeaderHeight()
@@ -832,7 +851,10 @@ constructor(
         return header.top + maxOf(header.height, nativePhoneHeaderHeight())
     }
 
-    private fun nativePhoneHeaderHeight(): Int = maxOf(
+    private fun nativePhoneHeaderHeight(): Int = if (hasStatusRow) statusRowHeight() +
+        resources.getDimensionPixelSize(R.dimen.new_qs_header_non_clickable_element_height) +
+        resources.getDimensionPixelSize(R.dimen.ark_dual_control_date_spacing)
+    else maxOf(
         resources.getDimensionPixelSize(R.dimen.qs_header_height),
         2 * resources.getDimensionPixelSize(R.dimen.large_screen_shade_header_min_height) +
             resources.getDimensionPixelSize(R.dimen.new_qs_header_non_clickable_element_height),
@@ -1189,7 +1211,7 @@ constructor(
 
     private fun updateCarrierGroupPadding() {
         clock.doOnLayout {
-            if (standalonePanel) {
+            if (hasStatusRow) {
                 mShadeCarrierGroup.setPaddingRelative(0, 0, 0, 0)
                 return@doOnLayout
             }
@@ -1240,9 +1262,7 @@ constructor(
             changes += combinedShadeHeadersConstraintManager.emptyCutoutConstraints()
         }
 
-        val top = if (standalonePanel) {
-            maxOf(sbInsets.top, standaloneTopInset(insets))
-        } else sbInsets.top
+        val top = if (hasStatusRow) 0 else sbInsets.top
         view.setPadding(view.paddingLeft, top, view.paddingRight, view.paddingBottom)
         view.updateAllConstraints(changes)
         view.updateConstraints(NOTIFICATION_HEADER_CONSTRAINT) {
@@ -1251,6 +1271,7 @@ constructor(
             setGuidelineEnd(R.id.end_guide,
                 maxOf((if (view.isLayoutRtl) cutoutLeft else cutoutRight) - view.paddingEnd, 0))
         }
+        updateStatusRowConstraints(view)
         updateHeaderHeight()
         updateStandalonePrivacyConstraints()
         updateBatteryMode()
@@ -1263,28 +1284,63 @@ constructor(
         }
     }
 
-    private fun updateStandaloneLargeFontConstraints() {
-        val largeFont = resources.configuration.fontScale > 1.3f
-        header.updateConstraints(NOTIFICATION_HEADER_CONSTRAINT) {
-            clear(R.id.carrier_group, ConstraintSet.TOP)
-            connect(R.id.carrier_group, ConstraintSet.TOP,
-                if (largeFont) R.id.clock else ConstraintSet.PARENT_ID,
-                if (largeFont) ConstraintSet.BOTTOM else ConstraintSet.TOP)
-            clear(R.id.carrier_group, ConstraintSet.START)
-            connect(R.id.carrier_group, ConstraintSet.START,
-                if (largeFont) R.id.date else R.id.clock, ConstraintSet.END,
-                (12 * resources.displayMetrics.density).toInt())
-            clear(R.id.date, ConstraintSet.END)
-            connect(R.id.date, ConstraintSet.END,
-                if (largeFont) R.id.carrier_group else R.id.end_guide,
-                if (largeFont) ConstraintSet.START else ConstraintSet.END)
-            clear(R.id.shade_header_system_icons, ConstraintSet.TOP)
-            clear(R.id.privacy_container, ConstraintSet.TOP)
-            for (id in intArrayOf(R.id.shade_header_system_icons, R.id.privacy_container)) {
-                connect(id, ConstraintSet.TOP,
-                    if (largeFont) ConstraintSet.PARENT_ID else R.id.carrier_group,
-                    if (largeFont) ConstraintSet.TOP else ConstraintSet.BOTTOM,
-                    if (largeFont) 0 else (4 * resources.displayMetrics.density).toInt())
+    /** Both separated pages of a phone keep carriers and system icons next to the camera. */
+    private val hasStatusRow: Boolean
+        get() = separatedShadeEnabled && !largeScreenActive
+
+    private fun statusRowHeight(): Int = standaloneTopInset()
+
+    /**
+     * Puts the carriers to the left of the camera and the system icons to its right, in the row of
+     * the status bar. Everything else starts below that row.
+     */
+    private fun updateStatusRowConstraints(view: MotionLayout) {
+        if (!hasStatusRow || view.width == 0) return
+        val hole = cutout?.boundingRectTop?.takeIf { !it.isEmpty }
+        val inCenter = hole != null && hole.left < view.width / 2 && hole.right > view.width / 2
+        val gap = (STATUS_ROW_GAP_DP * resources.displayMetrics.density).toInt()
+        val left = (if (inCenter) hole!!.left else view.width / 2) - gap - view.paddingLeft
+        val right = view.width - (if (inCenter) hole!!.right else view.width / 2) - gap -
+            view.paddingRight
+        val start = if (view.isLayoutRtl) right else left
+        val end = if (view.isLayoutRtl) left else right
+        val edge = (STATUS_ROW_EDGE_DP * resources.displayMetrics.density).toInt()
+        // The icons of the status bar are centred in what is below this inset.
+        val top = statusBarContentInsetsProvider
+            ?.getStatusBarContentInsetsForCurrentRotation()?.top ?: 0
+        for (state in intArrayOf(NOTIFICATION_HEADER_CONSTRAINT, QS_HEADER_CONSTRAINT)) {
+            view.updateConstraints(state) {
+                create(STATUS_ROW, ConstraintSet.HORIZONTAL_GUIDELINE)
+                setGuidelineBegin(STATUS_ROW, statusRowHeight())
+                create(R.id.center_left, ConstraintSet.VERTICAL_GUIDELINE)
+                setGuidelineBegin(R.id.center_left, maxOf(start, 0))
+                create(R.id.center_right, ConstraintSet.VERTICAL_GUIDELINE)
+                setGuidelineEnd(R.id.center_right, maxOf(end, 0))
+                for (id in intArrayOf(R.id.carrier_group, R.id.shade_header_system_icons,
+                    R.id.privacy_container)) {
+                    for (side in intArrayOf(ConstraintSet.TOP, ConstraintSet.BOTTOM,
+                        ConstraintSet.START, ConstraintSet.END)) clear(id, side)
+                    connect(id, ConstraintSet.TOP, ConstraintSet.PARENT_ID, ConstraintSet.TOP)
+                    connect(id, ConstraintSet.BOTTOM, STATUS_ROW, ConstraintSet.TOP)
+                    constrainWidth(id, ConstraintSet.WRAP_CONTENT)
+                    constrainedWidth(id, true)
+                    if (id == R.id.carrier_group) {
+                        connect(id, ConstraintSet.TOP, ConstraintSet.PARENT_ID, ConstraintSet.TOP,
+                            top)
+                        connect(id, ConstraintSet.START, R.id.begin_guide, ConstraintSet.START, edge)
+                        connect(id, ConstraintSet.END, R.id.center_left, ConstraintSet.START)
+                        constrainHeight(id, ConstraintSet.MATCH_CONSTRAINT)
+                        setHorizontalBias(id, 0f)
+                    } else {
+                        connect(id, ConstraintSet.START, R.id.center_right, ConstraintSet.END)
+                        connect(id, ConstraintSet.END, R.id.end_guide, ConstraintSet.END)
+                        setHorizontalBias(id, 1f)
+                    }
+                }
+                if (state == QS_HEADER_CONSTRAINT) {
+                    clear(R.id.date, ConstraintSet.TOP)
+                    connect(R.id.date, ConstraintSet.TOP, STATUS_ROW, ConstraintSet.BOTTOM)
+                }
             }
         }
     }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 The ArkUI Project; SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- Whether the assistant wakes with the orbiting colors until the user chooses a light.
+         Devices can overlay this. -->
+    <bool name="config_orbit_light">false</bool>
+</resources>

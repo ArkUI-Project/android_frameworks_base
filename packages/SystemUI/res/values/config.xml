@@ -1130,6 +1130,10 @@
     <!-- Whether to enable audio input routing. -->
     <bool name="config_enableInputRouting">false</bool>
 
+    <!-- Whether to draw the rounded corners as one mask for the whole screen if the composer says
+         that it has hardware for it. Some say so and then leave it to the GPU. -->
+    <bool name="config_useHwcScreenDecorations">true</bool>
+
     <!-- If AOD can show an ambient version of the wallpaper (-1 means ignore) -->
     <integer name="config_dozeSupportsAodWallpaperOverride">-1</integer>
 

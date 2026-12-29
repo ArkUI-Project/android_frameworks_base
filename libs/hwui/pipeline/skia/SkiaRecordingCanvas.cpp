@@ -48,6 +48,7 @@
 #endif
 #include <log/log.h>
 #include <ui/FatVector.h>
+#include "utils/ContinuousCorner.h"
 
 namespace android {
 namespace uirenderer {
@@ -109,6 +110,16 @@ void SkiaRecordingCanvas::finishRecording(uirenderer::RenderNode* destination) {
 // ----------------------------------------------------------------------------
 // Recording Canvas draw operations: View System
 // ----------------------------------------------------------------------------
+
+void SkiaRecordingCanvas::drawRoundRect(float left, float top, float right, float bottom, float rx,
+                                        float ry, const Paint& paint) {
+    const SkRect rect = SkRect::MakeLTRB(left, top, right, bottom);
+    if (ContinuousCorner::applies(rect, rx, ry)) {
+        drawPath(ContinuousCorner::makePath(rect, rx), paint);
+    } else {
+        SkiaCanvas::drawRoundRect(left, top, right, bottom, rx, ry, paint);
+    }
+}
 
 void SkiaRecordingCanvas::drawRoundRect(uirenderer::CanvasPropertyPrimitive* left,
                                         uirenderer::CanvasPropertyPrimitive* top,

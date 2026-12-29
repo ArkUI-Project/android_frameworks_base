@@ -131,6 +131,7 @@ import android.media.projection.IMediaProjectionManager;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.HandlerExecutor;
 import android.os.IBinder;
 import android.os.IBinder.DeathRecipient;
@@ -492,6 +493,21 @@ public final class DisplayManagerService extends SystemService {
 
     // Whether the system has finished booting or not.
     private boolean mSystemReady;
+
+    /**
+     * Switching a panel on takes up to 200 ms, and the composer shows no frame on any display
+     * meanwhile. A rear display has the time to wait for the animation on the main one.
+     */
+    private static final long REAR_DISPLAY_SWITCH_DELAY_MS = 1200;
+    private static final Object REAR_DISPLAY_SWITCH_TOKEN = new Object();
+
+    /** Changes the power of rear displays, one after the other and without holding anybody up. */
+    @GuardedBy("mSyncRoot")
+    private Handler mRearDisplayHandler;
+
+    /** The app of the rear display has chosen its state. The policy waits until it is given back. */
+    @GuardedBy("mSyncRoot")
+    private boolean mRearDisplayRequested;
 
     // The top inset of the default display.
     // This gets persisted so that the boot animation knows how to transition from the display's
@@ -1151,7 +1167,14 @@ public final class DisplayManagerService extends SystemService {
                 // If the display is disabled, any request other than turning it off should fail.
                 return;
             }
-            runnable = updateDisplayStateLocked(display.getPrimaryDisplayDeviceLocked());
+            if (isRearDisplayLocked(display)) {
+                if (!mRearDisplayRequested) {
+                    updateRearDisplayStateLocked(display, state);
+                }
+                runnable = null;
+            } else {
+                runnable = updateDisplayStateLocked(display.getPrimaryDisplayDeviceLocked());
+            }
             if (Trace.isTagEnabled(Trace.TRACE_TAG_POWER)) {
                 Trace.asyncTraceForTrackEnd(Trace.TRACE_TAG_POWER,
                         "requestDisplayStateInternal:" + displayId, displayId);
@@ -1165,6 +1188,48 @@ public final class DisplayManagerService extends SystemService {
         if (runnable != null) {
             runnable.run();
         }
+    }
+
+    @GuardedBy("mSyncRoot")
+    private static boolean isRearDisplayLocked(LogicalDisplay display) {
+        return (display.getDisplayInfoLocked().flags & Display.FLAG_REAR) != 0;
+    }
+
+    @GuardedBy("mSyncRoot")
+    private Handler getRearDisplayHandlerLocked() {
+        if (mRearDisplayHandler == null) {
+            final HandlerThread thread = new HandlerThread("RearDisplayPower",
+                    android.os.Process.THREAD_PRIORITY_DISPLAY);
+            thread.start();
+            mRearDisplayHandler = new Handler(thread.getLooper());
+        }
+        return mRearDisplayHandler;
+    }
+
+    /** Applies the state of the policy: at once, or later if the panel has to be switched. */
+    @GuardedBy("mSyncRoot")
+    private void updateRearDisplayStateLocked(LogicalDisplay display, int state) {
+        final Handler handler = getRearDisplayHandlerLocked();
+        handler.removeCallbacksAndMessages(REAR_DISPLAY_SWITCH_TOKEN);
+        final DisplayDevice device = display.getPrimaryDisplayDeviceLocked();
+        final int current = device.getDisplayDeviceInfoLocked().state;
+        if (current == Display.STATE_UNKNOWN
+                || (current == Display.STATE_OFF) == (state == Display.STATE_OFF)) {
+            final Runnable runnable = updateDisplayStateLocked(device);
+            if (runnable != null) {
+                handler.post(runnable);
+            }
+            return;
+        }
+        handler.postDelayed(() -> {
+            final Runnable runnable;
+            synchronized (mSyncRoot) {
+                runnable = updateDisplayStateLocked(device);
+            }
+            if (runnable != null) {
+                runnable.run();
+            }
+        }, REAR_DISPLAY_SWITCH_TOKEN, REAR_DISPLAY_SWITCH_DELAY_MS);
     }
 
     private class UidImportanceListener implements ActivityManager.OnUidImportanceListener {
@@ -4045,20 +4110,37 @@ public final class DisplayManagerService extends SystemService {
                 return false;
             }
             var state = requestedState;
+            final boolean rear = isRearDisplayLocked(display);
+            if (rear) {
+                mRearDisplayRequested = requestedState != Display.STATE_UNKNOWN;
+            }
             if (state == Display.STATE_UNKNOWN) {
                 state = mDisplayStates.get(displayId);
+                if (rear) {
+                    updateRearDisplayStateLocked(display, state);
+                    return true;
+                }
             }
 
             final BrightnessPair brightnessPair = mDisplayBrightnesses.get(displayId);
             var brightnessState = brightnessPair.brightness;
+            var sdrBrightnessState = brightnessPair.sdrBrightness;
             if (state == Display.STATE_OFF) {
                 brightnessState = PowerManager.BRIGHTNESS_OFF_FLOAT;
+            } else if (!(brightnessState >= PowerManager.BRIGHTNESS_MIN)) {
+                // Lit on its own while the device sleeps: the policy has no brightness for it.
+                final var controller = mDisplayPowerControllers.get(displayId);
+                final float setting = controller == null
+                        ? Float.NaN : controller.getScreenBrightnessSetting();
+                brightnessState = !Display.isDozeState(state) && setting > PowerManager.BRIGHTNESS_MIN
+                        ? setting : 0.04f;
+                sdrBrightnessState = brightnessState;
             }
 
             var runnable = display.getPrimaryDisplayDeviceLocked().requestDisplayStateLocked(
                     state,
                     brightnessState,
-                    brightnessPair.sdrBrightness,
+                    sdrBrightnessState,
                     display.getDisplayOffloadSessionLocked());
             if (runnable == null) {
                 Slog.w(TAG, "requestDisplayPower: Cannot set power state = " + state
@@ -4066,7 +4148,13 @@ public final class DisplayManagerService extends SystemService {
                         + " requestedState=" + requestedState + ": runnable is null");
                 return false;
             }
-            runnable.run();
+            if (rear) {
+                final Handler handler = getRearDisplayHandlerLocked();
+                handler.removeCallbacksAndMessages(REAR_DISPLAY_SWITCH_TOKEN);
+                handler.post(runnable);
+            } else {
+                runnable.run();
+            }
             Slog.i(TAG, "requestDisplayPower(displayId=" + displayId
                     + ", requestedState=" + requestedState + "): state set to " + state);
         }

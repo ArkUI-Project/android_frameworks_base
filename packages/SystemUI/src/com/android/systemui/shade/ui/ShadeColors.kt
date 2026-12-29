@@ -17,8 +17,85 @@
 package com.android.systemui.shade.ui
 
 import android.content.Context
+import android.database.ContentObserver
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.android.internal.graphics.ColorUtils
 import com.android.systemui.res.R
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * How strongly the glass of the panels is coloured, for the glass style of the display settings.
+ * The compositor gives the same style its blur, see BlurFilter.
+ */
+object GlassTint {
+    private const val STYLE_SETTING = "arkui_advanced_material_style"
+
+    /** Factors of the transparency that is left at the standard look: below 1 is more solid. */
+    private enum class Style(val panel: Float, val card: Float) {
+        CLEAR(panel = 1.32f, card = 2.3f),
+        STANDARD(panel = 1f, card = 1f),
+        FROSTED(panel = 0.68f, card = 0.55f),
+    }
+
+    private var style by mutableStateOf(Style.STANDARD)
+    private val listeners = CopyOnWriteArrayList<Runnable>()
+
+    /**
+     * For views, which don't follow the state by themselves. The window of the panels has its own
+     * configuration controller, so a theme change of the main one doesn't reach them.
+     */
+    @JvmStatic fun addListener(listener: Runnable) = listeners.addIfAbsent(listener)
+
+    @JvmStatic fun removeListener(listener: Runnable) = listeners.remove(listener)
+
+    /** Follows the setting for as long as the process lives. [onChanged] runs on the main thread. */
+    @JvmStatic
+    fun observe(context: Context, onChanged: Runnable) {
+        val resolver = context.contentResolver
+        fun read() =
+            Style.entries.getOrElse(
+                Settings.Global.getInt(resolver, STYLE_SETTING, Style.STANDARD.ordinal)
+            ) {
+                Style.STANDARD
+            }
+        style = read()
+        resolver.registerContentObserver(
+            Settings.Global.getUriFor(STYLE_SETTING),
+            /* notifyForDescendants= */ false,
+            object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    val new = read()
+                    if (new != style) {
+                        style = new
+                        onChanged.run()
+                        listeners.forEach { it.run() }
+                    }
+                }
+            },
+        )
+    }
+
+    /** The colour of a whole panel, whose alpha is meant for the standard look. */
+    fun panel(color: Int): Int =
+        ColorUtils.setAlphaComponent(color, scaled(Color.alpha(color), style.panel))
+
+    /** The alpha, up to 255, of a card on a panel. */
+    @JvmStatic fun cardAlpha(alpha: Int): Int = scaled(alpha, style.card)
+
+    /** The alpha, up to 1, of a card on a panel. */
+    fun cardAlpha(alpha: Float): Float =
+        // These cards are not blurred once more, so they keep more of their colour.
+        1f - (1f - alpha) * (1f + (style.card - 1f) * 0.4f)
+
+    private fun scaled(alpha: Int, transparency: Float): Int =
+        (255 - (255 - alpha) * transparency).toInt().coerceIn(0, 255)
+}
 
 object ShadeColors {
     /**
@@ -32,14 +109,16 @@ object ShadeColors {
     @JvmStatic
     fun shadePanel(context: Context, blurSupported: Boolean, withScrim: Boolean): Int {
         return if (blurSupported) {
-            if (withScrim) {
-                ColorUtils.compositeColors(
-                    shadePanelStandard(context),
-                    shadePanelScrimBehind(context),
-                )
-            } else {
-                shadePanelStandard(context)
-            }
+            GlassTint.panel(
+                if (withScrim) {
+                    ColorUtils.compositeColors(
+                        shadePanelStandard(context),
+                        shadePanelScrimBehind(context),
+                    )
+                } else {
+                    shadePanelStandard(context)
+                }
+            )
         } else {
             shadePanelFallback(context)
         }

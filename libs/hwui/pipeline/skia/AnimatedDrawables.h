@@ -23,6 +23,7 @@
 #include <utils/RefBase.h>
 #include "CanvasProperty.h"
 #include "CanvasTransform.h"
+#include "utils/ContinuousCorner.h"
 
 namespace android {
 namespace uirenderer {
@@ -44,7 +45,11 @@ protected:
     }
     virtual void onDraw(SkCanvas* canvas) override {
         SkRect rect = SkRect::MakeLTRB(mLeft->value, mTop->value, mRight->value, mBottom->value);
-        canvas->drawRoundRect(rect, mRx->value, mRy->value, mPaint->value);
+        if (ContinuousCorner::applies(rect, mRx->value, mRy->value)) {
+            canvas->drawPath(ContinuousCorner::makePath(rect, mRx->value), mPaint->value);
+        } else {
+            canvas->drawRoundRect(rect, mRx->value, mRy->value, mPaint->value);
+        }
     }
 
 private:

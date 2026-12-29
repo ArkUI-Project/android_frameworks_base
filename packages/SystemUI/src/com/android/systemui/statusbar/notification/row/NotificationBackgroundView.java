@@ -330,6 +330,15 @@ public class NotificationBackgroundView extends View implements Dumpable,
         float clipTop = Math.max(mClipTopAmount, mTopOverlap);
         int clipBottomAmount = Math.max(mClipBottomAmount, mBottomOverlap);
         if (clipTop + clipBottomAmount < getActualHeight() || mExpandAnimationRunning) {
+            if (!mExpandAnimationRunning && mBackground != null
+                    && getParent() instanceof ExpandableNotificationRow row
+                    && row.drawsSeparateCard() && !row.hasCustomOutline()) {
+                // A fully clipped row can cache zero pixel radii even with full roundness.
+                // Resolve against the visible card before the fill, blur and rim use the cache.
+                float height = getActualHeight() - clipTop - clipBottomAmount;
+                float radius = Math.min(row.getMaxRadius(), height * 0.5f);
+                setRadius(radius, radius);
+            }
             canvas.save();
             if (!mExpandAnimationRunning) {
                 canvas.clipRect(0, clipTop, getWidth(),
@@ -582,7 +591,8 @@ public class NotificationBackgroundView extends View implements Dumpable,
      * hover states, pressed states or other similar states is activated.
      */
     private void setStatefulColors() {
-        if (mTintColor != mNormalColor) {
+        // How much of the glass shows through doesn't make it a different colour.
+        if (((mTintColor ^ mNormalColor) & 0x00FFFFFF) != 0) {
             ColorStateList newColor = ContrastColorUtil.isColorDark(mTintColor)
                     ? mDarkColoredStatefulColors : mLightColoredStatefulColors;
             ((GradientDrawable) getStatefulBackgroundLayer().mutate()).setColor(newColor);

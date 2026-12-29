@@ -345,6 +345,8 @@ public final class SidebarService extends Service implements SharedPreferences.O
             idleInset = dp(context, 2); idleVerticalInset = dp(context, 8);
             touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
             setFocusable(true);
+            // Only the handle is drawn: a key press must not paint its touch area grey.
+            setDefaultFocusHighlightEnabled(false);
             setContentDescription(getString(R.string.handle_description));
             setOnClickListener(v -> showPanel(left, lp.y + getHeight() / 2f));
             setAccessibilityDelegate(new View.AccessibilityDelegate() {

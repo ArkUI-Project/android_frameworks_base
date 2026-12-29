@@ -63,6 +63,10 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
     private var powerMenuDeadline by mutableLongStateOf(0L)
     private var backdrop: AssistantBackdropView? = null
     private var wakeWindow: AssistantWakeWindow? = null
+    private var orbitGlow: AssistantOrbitGlow? = null
+    /** Follows [ConfigStore.lightStyle] each time the assistant is shown. */
+    var orbitLight by mutableStateOf(false)
+        private set
     private var glowPalette: GlowPalette? = null
     private var imeInputEnabled = false
     private var passthrough = false
@@ -90,13 +94,14 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
     var voiceHeld by mutableStateOf(false)
         private set
     private var finishHeldVoice = false
+    private var transcribing = false
     var supplement by mutableStateOf(false)
     var draft by mutableStateOf("")
     var background by mutableStateOf(false)
     var stopSpeechOutput: (() -> Unit)? = null
     val voice = SpeechInput(service, { text ->
         if (text.isNotBlank()) submit(text)
-    }, { voiceHeld = false; service.voiceFinished() })
+    }, { voiceHeld = false; service.voiceFinished() }, ::voiceChanged)
     val shown: Boolean get() = root != null
     private val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
@@ -108,6 +113,8 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         title = "ArkAI drawer"
         softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         setFitInsetsTypes(0)
+        // Without this the window begins below the camera, and so would the light.
+        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         setTrustedOverlay()
     }
 
@@ -167,6 +174,10 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
                         MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
                         MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY),
                     )
+                    orbitGlow?.measure(
+                        MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY),
+                    )
                     powerMenuComposition?.measure(
                         widthSpec,
                         MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.AT_MOST),
@@ -194,6 +205,10 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
             val blur = AssistantBackdropView(context, blurController)
             backdrop = blur
             frame.addView(blur, FrameLayout.LayoutParams(-1, -1))
+            // Draws nothing unless the user chose this light.
+            val glow = AssistantOrbitGlow(context)
+            orbitGlow = glow
+            frame.addView(glow, FrameLayout.LayoutParams(-1, -1))
             val compose = ComposeView(context).apply {
                 setContent {
                     AssistantTheme {
@@ -224,7 +239,9 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
                                         transformOrigin = TransformOrigin(0.5f, 1f)) +
                                     fadeOut(AssistantMotion.fastEffects()),
                             ) {
-                                AssistantDrawer(this@AssistantOverlay)
+                                CompositionLocalProvider(LocalOrbitLight provides orbitLight) {
+                                    AssistantDrawer(this@AssistantOverlay)
+                                }
                             }
                         }
                     }
@@ -255,7 +272,12 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
             registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         }
         visible = true
-        effect?.let {
+        orbitLight = store.lightStyle == AssistantLightStyle.ORBIT
+        if (orbitLight) {
+            wakeWindow?.stop()
+            // Without a call of its own the light only has to be on.
+            orbitGlow?.let { if (effect != null || !it.lit) it.play(effect ?: AssistantInvocationEffect.EDGE) }
+        } else effect?.let {
             stopInvocationGlow()
             try {
                 val window = wakeWindow ?: AssistantWakeWindow(service, context).also { created ->
@@ -277,6 +299,7 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         root?.let { manager.removeViewImmediate(it) }; root = null
         backdrop = null
         wakeWindow = null
+        orbitGlow = null
         registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         service.overlayHidden()
@@ -284,7 +307,8 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
 
     fun hide() {
         service.cancelPowerKeyHold()
-        stopInvocationGlow()
+        wakeWindow?.stop()
+        orbitGlow?.fadeOut()
         service.cancelVoicePermission()
         voice.cancel()
         visible = false
@@ -300,6 +324,7 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
 
     fun stopInvocationGlow() {
         wakeWindow?.stop()
+        orbitGlow?.stop()
     }
 
     fun setBackdrop(
@@ -313,6 +338,7 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         blurController.configureBackdrop(voice, ambientStrength, color, bottomInset)
         glowPalette = palette
         wakeWindow?.setVoiceReveal(voiceReveal)
+        orbitGlow?.setPresentation(voiceReveal)
         wakeWindow?.setPalette(palette.primary.toArgb(), palette.secondary.toArgb(), palette.tertiary.toArgb())
     }
 
@@ -393,10 +419,19 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
                 } else {
                     stopSpeechOutput?.invoke()
                     setImeInputEnabled(false)
-                    voice.start(voiceHeld, allowCloud = true)
+                    voice.start(voiceHeld, allowCloud = true,
+                        cueMillis = service.sound.play(AssistantSound.Cue.LISTEN))
                 }
             } else voiceHeld = false
         }
+    }
+
+    /** The orbiting light follows the voice; a cue tells that listening has ended. */
+    private fun voiceChanged(state: VoiceSnapshot) {
+        orbitGlow?.setLoudness(if (state.active && !state.preparing && !state.transcribing) state.level else 0f)
+        val ended = state.active && state.transcribing
+        if (ended && !transcribing) service.sound.play(AssistantSound.Cue.HEARD)
+        transcribing = ended
     }
 
     fun settings() {
@@ -420,6 +455,7 @@ internal class AssistantOverlay(private val service: AssistantService) : Lifecyc
         root?.let { manager.removeViewImmediate(it) }; root = null
         backdrop = null
         wakeWindow = null
+        orbitGlow = null
         registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
     }
 }

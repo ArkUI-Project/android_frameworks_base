@@ -65,6 +65,8 @@ public:
                                const Paint* paint) override;
     virtual double drawAnimatedImage(AnimatedImageDrawable* animatedImage) override;
 
+    virtual void drawRoundRect(float left, float top, float right, float bottom, float rx, float ry,
+                               const Paint& paint) override;
     virtual void drawRoundRect(uirenderer::CanvasPropertyPrimitive* left,
                                uirenderer::CanvasPropertyPrimitive* top,
                                uirenderer::CanvasPropertyPrimitive* right,

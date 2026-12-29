@@ -121,6 +121,18 @@ class RoundedCornerResDelegateImpl(
         )
     }
 
+    /**
+     * The size of the drawable for another radius. Corners with a continuous curvature reach
+     * further along the edges than their radius, which the drawable's own size tells.
+     */
+    private fun scaledTo(radius: Int, drawable: Size): Size {
+        val native = res.getDimensionPixelSize(
+            com.android.internal.R.dimen.rounded_corner_radius)
+        if (native <= 0 || drawable.width <= native) return Size(radius, radius)
+        val size = radius * drawable.width / native
+        return Size(size, size)
+    }
+
     private fun reloadMeasures() {
         topRoundedDrawable?.let {
             topRoundedSize = Size(it.intrinsicWidth, it.intrinsicHeight)
@@ -134,8 +146,8 @@ class RoundedCornerResDelegateImpl(
         if (radius >= 0) {
             hasTop = radius > 0
             hasBottom = radius > 0
-            topRoundedSize = Size(radius, radius)
-            bottomRoundedSize = Size(radius, radius)
+            topRoundedSize = scaledTo(radius, topRoundedSize)
+            bottomRoundedSize = scaledTo(radius, bottomRoundedSize)
         }
 
         if (physicalPixelDisplaySizeRatio != 1f) {

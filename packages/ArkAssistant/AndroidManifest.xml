@@ -25,6 +25,7 @@
     <uses-permission android:name="android.permission.SYSTEM_APPLICATION_OVERLAY" />
     <uses-permission android:name="android.permission.INTERNAL_SYSTEM_WINDOW" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <package android:name="org.arkui.voice" />

@@ -280,6 +280,8 @@ public final class WheelService extends Service implements SharedPreferences.OnS
         Trigger(Context c, boolean fromLeft) {
             super(c); left = fromLeft; slop = ViewConfiguration.get(c).getScaledTouchSlop();
             setContentDescription(getString(R.string.open_description)); setFocusable(true);
+            // Invisible area: a key press must not paint it grey.
+            setDefaultFocusHighlightEnabled(false);
             setOnClickListener(v -> open(left));
         }
         @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {

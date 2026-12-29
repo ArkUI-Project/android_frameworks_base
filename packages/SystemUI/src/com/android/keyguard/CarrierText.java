@@ -21,6 +21,7 @@ import android.content.res.TypedArray;
 import android.text.TextUtils;
 import android.text.method.SingleLineTransformationMethod;
 import android.util.AttributeSet;
+import android.util.TypedValue;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.TextView;
@@ -29,7 +30,16 @@ import com.android.systemui.res.R;
 
 import java.util.Locale;
 
+/** The names of the carriers in one line, or one line for each of them if they contain breaks. */
 public class CarrierText extends TextView {
+    /** The size of the carriers in the shade. Not in sp: two lines have to fit the status bar. */
+    private static final float LINES_TEXT_SIZE_DP = 13f;
+    private static final int MAX_LINES = 2;
+
+    private final boolean mAllCaps;
+    private boolean mShowsLines;
+    private float mOneLineTextSize;
+
     private final boolean mShowMissingSim;
 
     private final boolean mShowAirplaneMode;
@@ -53,13 +63,73 @@ public class CarrierText extends TextView {
         } finally {
             a.recycle();
         }
-        setTransformationMethod(new CarrierTextTransformationMethod(mContext, useAllCaps));
+        mAllCaps = useAllCaps;
+        setTransformationMethod(
+                new CarrierTextTransformationMethod(mContext, mAllCaps, mShowsLines));
     }
+
+    @Override
+    public void setText(CharSequence text, BufferType type) {
+        super.setText(text, type);
+        final boolean lines = text != null && TextUtils.indexOf(text, '\n') >= 0;
+        if (mShowsLines == lines) return;
+        mShowsLines = lines;
+        if (lines) {
+            mOneLineTextSize = getTextSize();
+            setSingleLine(false);
+            setMaxLines(MAX_LINES);
+            // Names that are too long get shortened, they don't move into the line of the other.
+            setHorizontallyScrolling(true);
+            super.setTextSize(TypedValue.COMPLEX_UNIT_DIP, LINES_TEXT_SIZE_DP);
+        } else {
+            setSingleLine(true);
+            super.setTextSize(TypedValue.COMPLEX_UNIT_PX, mOneLineTextSize);
+        }
+        setTransformationMethod(
+                new CarrierTextTransformationMethod(mContext, mAllCaps, mShowsLines));
+        updateEllipsize();
+    }
+
+    @Override
+    public void setTextSize(int unit, float size) {
+        if (mShowsLines) {
+            mOneLineTextSize = TypedValue.applyDimension(
+                    unit, size, getResources().getDisplayMetrics());
+        } else {
+            super.setTextSize(unit, size);
+        }
+    }
+
+    @Override
+    public void setTextAppearance(Context context, int resId) {
+        super.setTextAppearance(context, resId);
+        if (mShowsLines) {
+            mOneLineTextSize = getTextSize();
+            super.setTextSize(TypedValue.COMPLEX_UNIT_DIP, LINES_TEXT_SIZE_DP);
+        }
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (mShowsLines && w != oldw) {
+            // The names are shortened to the width of this view.
+            post(() -> setTransformationMethod(
+                    new CarrierTextTransformationMethod(mContext, mAllCaps, mShowsLines)));
+        }
+    }
+
+    private void updateEllipsize() {
+        // Only show marquee when visible
+        setEllipsize(getVisibility() == VISIBLE && !mShowsLines
+                ? TextUtils.TruncateAt.MARQUEE : TextUtils.TruncateAt.END);
+    }
+
     @Override
     protected void onVisibilityChanged(View changedView, int visibility) {
         super.onVisibilityChanged(changedView, visibility);
         // Only show marquee when visible
-        if (visibility == VISIBLE) {
+        if (visibility == VISIBLE && !mShowsLines) {
             setEllipsize(TextUtils.TruncateAt.MARQUEE);
         } else {
             setEllipsize(TextUtils.TruncateAt.END);
@@ -89,21 +159,37 @@ public class CarrierText extends TextView {
     private static class CarrierTextTransformationMethod extends SingleLineTransformationMethod {
         private final Locale mLocale;
         private final boolean mAllCaps;
+        private final boolean mLines;
 
-        public CarrierTextTransformationMethod(Context context, boolean allCaps) {
+        CarrierTextTransformationMethod(Context context, boolean allCaps, boolean lines) {
+            mLines = lines;
             mLocale = context.getResources().getConfiguration().locale;
             mAllCaps = allCaps;
         }
 
         @Override
         public CharSequence getTransformation(CharSequence source, View view) {
-            source = super.getTransformation(source, view);
+            source = mLines ? shortenLines(source, (TextView) view)
+                    : super.getTransformation(source, view);
 
             if (mAllCaps && source != null) {
                 source = source.toString().toUpperCase(mLocale);
             }
 
             return source;
+        }
+
+        private static CharSequence shortenLines(CharSequence source, TextView view) {
+            final int width = view.getWidth() - view.getTotalPaddingLeft()
+                    - view.getTotalPaddingRight();
+            if (source == null || width <= 0) return source;
+            final StringBuilder result = new StringBuilder();
+            for (String line : source.toString().split("\n")) {
+                if (result.length() > 0) result.append('\n');
+                result.append(TextUtils.ellipsize(
+                        line, view.getPaint(), width, TextUtils.TruncateAt.END));
+            }
+            return result;
         }
     }
 }

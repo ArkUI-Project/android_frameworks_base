@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 The ArkUI Project; SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <color name="volume_dialog_surface">@android:color/system_surface_bright_light</color>
+    <integer name="volume_dialog_glass_alpha">216</integer>
+</resources>

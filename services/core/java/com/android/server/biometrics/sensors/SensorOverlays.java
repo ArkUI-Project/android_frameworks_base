@@ -25,6 +25,8 @@ import android.hardware.fingerprint.IUdfpsOverlayControllerCallback;
 import android.os.RemoteException;
 import android.util.Slog;
 
+import com.android.server.biometrics.sensors.fingerprint.XiaomiFodState;
+
 import java.util.Optional;
 import java.util.function.Consumer;
 
@@ -42,6 +44,10 @@ public final class SensorOverlays {
     private static final String TAG = "SensorOverlays";
 
     @NonNull private final Optional<IUdfpsOverlayController> mUdfpsOverlayController;
+
+    /** Reason of the overlay that is showing, or REASON_UNKNOWN. */
+    private @BiometricRequestConstants.RequestReason int mShownReason =
+            BiometricRequestConstants.REASON_UNKNOWN;
 
     /**
      * Create an overlay controller for each modality.
@@ -76,6 +82,8 @@ public final class SensorOverlays {
             } catch (RemoteException e) {
                 Slog.e(TAG, "Remote exception when showing the UDFPS overlay", e);
             }
+            mShownReason = reason;
+            XiaomiFodState.onOverlayShown(reason);
         }
     }
 
@@ -90,6 +98,11 @@ public final class SensorOverlays {
                 mUdfpsOverlayController.get().hideUdfpsOverlay(sensorId);
             } catch (RemoteException e) {
                 Slog.e(TAG, "Remote exception when hiding the UDFPS overlay", e);
+            }
+            // Clients hide more than once; only the first call ends the operation.
+            if (mShownReason != BiometricRequestConstants.REASON_UNKNOWN) {
+                XiaomiFodState.onOverlayHidden(mShownReason);
+                mShownReason = BiometricRequestConstants.REASON_UNKNOWN;
             }
         }
     }

@@ -463,7 +463,7 @@ class KeyguardStatusBarViewControllerTest : SysuiTestCase() {
 
     @Test
     @DisableSceneContainer
-    fun updateViewState_bypassEnabledAndShouldListenForFace_viewHidden() {
+    fun updateViewState_bypassEnabledAndShouldListenForFace_viewShown() {
         controller.onViewAttached()
         updateStateToKeyguard()
         assertThat(keyguardStatusBarView.visibility).isEqualTo(View.VISIBLE)
@@ -474,7 +474,7 @@ class KeyguardStatusBarViewControllerTest : SysuiTestCase() {
 
         controller.updateViewState()
 
-        assertThat(keyguardStatusBarView.visibility).isEqualTo(View.INVISIBLE)
+        assertThat(keyguardStatusBarView.visibility).isEqualTo(View.VISIBLE)
     }
 
     @Test

@@ -94,6 +94,8 @@ class AssistantService : Service() {
     private var generation = 0
     private var snapshot = TaskSnapshot()
     private lateinit var overlay: AssistantOverlay
+    internal lateinit var sound: AssistantSound
+        private set
     /** Bound per task on first notes tool call; closed in runTask's finally. */
     @Volatile private var notesClient: CapabilityClient? = null
     /** Bound per task on first clock tool call; closed in runTask's finally. */
@@ -119,6 +121,7 @@ class AssistantService : Service() {
     override fun onCreate() {
         super.onCreate()
         snapshot = TaskState.current.copy(running = false, paused = false, confirmation = null)
+        sound = AssistantSound(this)
         overlay = AssistantOverlay(this)
         registerReceiver(cancelVoiceOnScreenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -145,6 +148,7 @@ class AssistantService : Service() {
                     else -> AssistantInvocationEffect.EDGE
                 }
                 overlay.show(effect)
+                if (action != AssistantInvocation.TEXT) sound.play(AssistantSound.Cue.LISTEN)
                 overlay.voice.cancel(); overlay.closeProgress()
                 when (action) {
                     AssistantInvocation.VOICE -> { overlay.textInput = false; overlay.startVoice() }
@@ -670,7 +674,10 @@ class AssistantService : Service() {
                 finishedAt = SystemClock.elapsedRealtime()))
             TaskState.append(result, false)
             overlay.closeProgress()
-            if (overlay.shown) overlay.expanded = true
+            if (overlay.shown) {
+                overlay.expanded = true
+                if (status == R.string.complete) sound.play(AssistantSound.Cue.DONE)
+            }
             if (!voiceForeground) stopForeground(STOP_FOREGROUND_REMOVE)
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
             finished.complete(true)
@@ -853,6 +860,7 @@ class AssistantService : Service() {
         unregisterReceiver(cancelVoiceOnScreenOff)
         AssistantPermissionActivity.result = null
         overlay.destroy()
+        sound.release()
         if (TaskState.current.running) TaskState.update(TaskState.current.copy(status = R.string.stopped, running = false,
             paused = false, confirmation = null))
         super.onDestroy()

@@ -88,9 +88,14 @@ class DeviceStateToLayoutMap {
                 DATA_CONFIG_FILE_PATH);
         if (configFileFromDataDir.exists()) {
             return configFileFromDataDir;
-        } else {
-            return Environment.buildPath(Environment.getVendorDirectory(), CONFIG_FILE_PATH);
         }
+        final File configFileFromVendor = Environment.buildPath(Environment.getVendorDirectory(),
+                CONFIG_FILE_PATH);
+        if (configFileFromVendor.exists()) {
+            return configFileFromVendor;
+        }
+        // Devices that keep their stock vendor image describe their displays here.
+        return Environment.buildPath(Environment.getProductDirectory(), CONFIG_FILE_PATH);
     }
 
     public void dumpLocked(IndentingPrintWriter ipw) {
