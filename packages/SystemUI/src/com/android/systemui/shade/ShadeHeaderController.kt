@@ -1204,8 +1204,15 @@ constructor(
         val cutout = insets.displayCutout.also { this.cutout = it }
 
         val sbInsets: Insets = insetsProvider.getStatusBarContentInsetsForCurrentRotation()
-        val cutoutLeft = sbInsets.left
-        val cutoutRight = sbInsets.right
+        // After rotating a phone the status bar provider may still describe the
+        // previous edge. Respect physical cutouts on either side of the shared row.
+        val phoneLandscape = resources.configuration.run {
+            orientation == Configuration.ORIENTATION_LANDSCAPE && smallestScreenWidthDp < 600
+        }
+        val cutoutLeft = if (phoneLandscape) maxOf(sbInsets.left, cutout?.safeInsetLeft ?: 0)
+            else sbInsets.left
+        val cutoutRight = if (phoneLandscape) maxOf(sbInsets.right, cutout?.safeInsetRight ?: 0)
+            else sbInsets.right
         val hasCornerCutout: Boolean = insetsProvider.currentRotationHasCornerCutout()
         updateQQSPaddings()
         // Set these guides as the left/right limits for content that lives in the top row, using

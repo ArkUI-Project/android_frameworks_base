@@ -46,8 +46,9 @@ class SplitShadeStateControllerImpl @Inject constructor(
             ),
     )
     override fun shouldUseSplitNotificationShade(resources: Resources): Boolean {
-        // On phones the chosen panel style also applies in landscape. Keep the existing
-        // side-by-side layout on tablets and the inner display of a foldable.
+        // Phone landscape uses the same 50/50 layout for both pull-down regions.
+        if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            && resources.configuration.smallestScreenWidthDp < 600) return true
         if (resources.configuration.smallestScreenWidthDp < 600 &&
             secureSettings.getIntForUser(Settings.Secure.DUAL_SHADE, 1,
                 UserHandle.USER_CURRENT) != 0) {

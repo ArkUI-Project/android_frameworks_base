@@ -153,6 +153,8 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
     private final ContentObserver mDualShadeObserver;
     private boolean mDualShadeEnabled;
     private boolean mDualShadeShowingQs;
+    private boolean mSplitQsFirst = true;
+    private boolean mSplitEntryActive;
     private boolean mPageSwipePossible;
     private boolean mPageSwipeActive;
     private float mPageSwipeDownX;
@@ -518,6 +520,8 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
         boolean wasSplitShade = mSplitShadeEnabled;
         mSplitShadeEnabled = mSplitShadeStateController.shouldUseSplitNotificationShade(mResources);
         if (wasSplitShade != mSplitShadeEnabled) {
+            resetDualShadePageMotion();
+            if (mSplitEntryActive) updateSplitEntry();
             mDualShadeShowingQs = false;
         }
         if (mQs != null) {
@@ -741,6 +745,36 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
         if (mPageTranslationX != 0f) {
             applyPageTranslation(0f);
         }
+    }
+
+    void setSplitEntrySide(float x) {
+        // The guideline places QS at START, notifications at END.
+        mSplitQsFirst = !isControlCenterSide(x);
+    }
+
+    private void updateSplitEntry() {
+        boolean active = mSplitShadeEnabled && mBarState == SHADE
+                && mResources.getConfiguration().smallestScreenWidthDp < 600
+                && mResources.getConfiguration().orientation
+                        == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                && mShadeExpandedFraction > 0f && mShadeExpandedFraction < 1f
+                && ValueAnimator.areAnimatorsEnabled();
+        if (!active && !mSplitEntryActive) return;
+        mSplitEntryActive = active;
+        float p = active ? MathUtils.saturate(mShadeExpandedFraction) : 1f;
+        float lead = MathUtils.saturate(p / .56f);
+        float trail = MathUtils.saturate((p - .10f) / .65f);
+        float direction = mPanelView.isLayoutRtl() ? -1f : 1f;
+        float distance = direction * 24f * mResources.getDisplayMetrics().density;
+        applySplitEntry(mQsFrame, mSplitQsFirst ? lead : trail, -distance);
+        applySplitEntry(mNotificationStackScrollLayoutController.getView(),
+                mSplitQsFirst ? trail : lead, distance);
+    }
+
+    private static void applySplitEntry(View panel, float progress, float distance) {
+        float remaining = (1f - progress) * (1f - progress);
+        panel.setTranslationX(distance * remaining);
+        panel.setTransitionAlpha(1f - remaining);
     }
 
     private void updateDualShadeEntryMotion(boolean dualShade) {
@@ -1318,6 +1352,7 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
         boolean justClosed = mShadeExpandedFraction > 0f && expandedFraction == 0f;
         mShadeExpandedHeight = expandedHeight;
         mShadeExpandedFraction = expandedFraction;
+        if (mQs != null) updateSplitEntry();
         if (expandedFraction <= 0f) {
             resetDualShadePageMotion();
         }
@@ -1397,6 +1432,7 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
     void updateExpansion() {
         if (mQs == null) return;
         boolean dualShade = isDualShadeEnabled() && mBarState == SHADE;
+        updateSplitEntry();
         updateDualShadeEntryMotion(dualShade);
         mShadeRepository.setLegacySeparatedShadeEnabled(dualShade);
         boolean dualControlCenter = dualShade && mDualShadeShowingQs;

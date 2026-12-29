@@ -1579,6 +1579,7 @@ public final class NotificationPanelViewController implements
             mDownY = event.getY();
             mCollapsedOnDown = isFullyCollapsed();
             mQsController.setCollapsedOnDown(mCollapsedOnDown);
+            if (mCollapsedOnDown) mQsController.setSplitEntrySide(mDownX);
             mIsPanelCollapseOnQQS = mQsController.canPanelCollapseOnQQS(mDownX, mDownY);
             mListenForHeadsUp = mCollapsedOnDown && mHeadsUpManager.hasPinnedHeadsUp();
             mAllowExpandForSmallExpansion = mExpectingSynthesizedDown;
