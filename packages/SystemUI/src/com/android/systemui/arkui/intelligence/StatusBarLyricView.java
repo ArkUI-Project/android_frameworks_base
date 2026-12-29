@@ -73,6 +73,7 @@ public final class StatusBarLyricView extends TextView implements DarkIconDispat
     private boolean mRegistered;
     private boolean mEnabled;
     private boolean mBlocked;
+    private HeadsetChip mHeadset;
     private boolean mFallback;
     private boolean mAnimate;
     private boolean mScreenOn;
@@ -90,6 +91,7 @@ public final class StatusBarLyricView extends TextView implements DarkIconDispat
     };
     private final UserTracker.Callback mUserCallback = new UserTracker.Callback() {
         @Override public void onUserChanged(int id, @NonNull Context context) {
+            mHeadset.setListening(false);
             stopSessions();
             mSessionLine = "";
             mSource = "";
@@ -127,6 +129,9 @@ public final class StatusBarLyricView extends TextView implements DarkIconDispat
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         mUsers = Dependency.get(UserTracker.class);
+        mHeadset = new HeadsetChip(
+                Dependency.get(com.android.systemui.statusbar.policy.BluetoothController.class),
+                mMain, this::render);
         mStatus = Dependency.get(StatusBarStateController.class);
         mKeyguard = Dependency.get(KeyguardStateController.class);
         mDark = Dependency.get(DarkIconDispatcher.class);
@@ -142,7 +147,7 @@ public final class StatusBarLyricView extends TextView implements DarkIconDispat
         for (View v : new View[]{mChip, mSecondaryChip, mComposeChips, mHeadsUp, mClock, mStartContainer}) {
             if (v != null) v.addOnLayoutChangeListener(mLayout);
         }
-        for (Option option : new Option[]{LYRICS_ENABLED, LYRICS_FALLBACK, LYRICS_MARQUEE,
+        for (Option option : new Option[]{LYRICS_ENABLED, HEADSET_CHIP, LYRICS_FALLBACK, LYRICS_MARQUEE,
                 LYRICS_ANIMATE, LYRICS_WIDTH, LYRICS_TEXT_SIZE, LYRICS_OFFSET}) {
             getContext().getContentResolver().registerContentObserver(
                     Settings.Secure.getUriFor(option.key()), false, mObserver, UserHandle.USER_ALL);
@@ -163,6 +168,7 @@ public final class StatusBarLyricView extends TextView implements DarkIconDispat
         stopSessions();
         mMain.removeCallbacks(mTick);
         getContext().getContentResolver().unregisterContentObserver(mObserver);
+        mHeadset.setListening(false);
         mUsers.removeCallback(mUserCallback);
         mStatus.removeCallback(this);
         mKeyguard.removeCallback(mKeyguardCallback);
@@ -181,6 +187,7 @@ public final class StatusBarLyricView extends TextView implements DarkIconDispat
         final var r = getContext().getContentResolver();
         final int user = mUsers.getUserId();
         mEnabled = LYRICS_ENABLED.enabled(r, user);
+        mHeadset.setListening(mEnabled && HEADSET_CHIP.enabled(r, user));
         mFallback = LYRICS_FALLBACK.enabled(r, user);
         mAnimate = LYRICS_ANIMATE.enabled(r, user);
         mWidth = dp(LYRICS_WIDTH.read(r, user));
@@ -287,6 +294,7 @@ public final class StatusBarLyricView extends TextView implements DarkIconDispat
                 if (text == null) text = "";
             }
         }
+        if (mEnabled && !mHeadset.text().isEmpty()) text = mHeadset.text();
         if (text.length() > 512) text = text.substring(0, 512);
         int width = mWidth;
         if (mStartContainer != null && mStartContainer.getWidth() > 0) {
@@ -331,10 +339,12 @@ public final class StatusBarLyricView extends TextView implements DarkIconDispat
     }
     @Override public void onDarkChanged(ArrayList<Rect> areas, float darkIntensity, int tint) {
         final int color = DarkIconDispatcher.getTint(areas, this, tint);
-        setTextColor(color);
+        // Keep the pill legible even over mixed video and wallpaper backgrounds.
+        boolean darkText = android.graphics.Color.luminance(color) < 0.5f;
+        setTextColor(darkText ? 0xff15171b : 0xfffafafa);
         final GradientDrawable background = new GradientDrawable();
-        background.setColor((color & 0x00ffffff) | 0x18000000);
-        background.setCornerRadius(dp(12));
+        background.setColor(darkText ? 0xe6f6f7fa : 0xe6191b20);
+        background.setCornerRadius(dp(24));
         setBackground(background);
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }

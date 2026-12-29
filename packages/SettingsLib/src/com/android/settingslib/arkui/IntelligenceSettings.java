@@ -35,7 +35,8 @@ public final class IntelligenceSettings {
     public static final Option SMS_CLEAR = toggle("arkui_sms_code_clear_clipboard", 1);
 
     public static final Option LYRICS_ENABLED = toggle("arkui_status_bar_lyrics", 1);
-    public static final Option LYRICS_FALLBACK = toggle("arkui_lyrics_title_fallback", 1);
+    public static final Option HEADSET_CHIP = toggle("arkui_status_headset_chip", 1);
+    public static final Option LYRICS_FALLBACK = toggle("arkui_lyrics_title_fallback", 0);
     public static final Option LYRICS_MARQUEE = toggle("arkui_lyrics_marquee", 1);
     public static final Option LYRICS_ANIMATE = toggle("arkui_lyrics_animate", 1);
     public static final Option LYRICS_WIDTH = new Option("arkui_lyrics_width", 110, 60, 160);
@@ -43,7 +44,7 @@ public final class IntelligenceSettings {
     public static final Option LYRICS_OFFSET = new Option("arkui_lyrics_offset", 0, -5000, 5000);
     public static final Option[] OPTIONS = { ENABLED, APP_LINKS, WEB_LINKS, DELIVERY,
             HEADPHONES, TORCH, KEEP_AWAKE, SUGGESTION_SECONDS, SMS_ENABLED, SMS_SECONDS,
-            SMS_CLEAR, LYRICS_ENABLED, LYRICS_FALLBACK, LYRICS_MARQUEE, LYRICS_ANIMATE,
+            SMS_CLEAR, LYRICS_ENABLED, HEADSET_CHIP, LYRICS_FALLBACK, LYRICS_MARQUEE, LYRICS_ANIMATE,
             LYRICS_WIDTH, LYRICS_TEXT_SIZE, LYRICS_OFFSET };
     private static Option toggle(String key, int value) { return new Option(key, value, 0, 1); }
 }

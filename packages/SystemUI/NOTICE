@@ -1,3 +1,10 @@
+ArkUI dynamic status bar
+HeadsetChip.java adapts the Bluetooth connection delta logic of crDroid Dynamic Bar,
+packages/SystemUI/src/com/android/systemui/axdynamicbar/data/source/ConnectivityIslandManager.kt
+https://github.com/crdroidandroid/android_frameworks_base/blob/01f51c01fffa/packages/SystemUI/src/com/android/systemui/axdynamicbar/data/source/ConnectivityIslandManager.kt
+Changes by ArkUI: Java callback, headset filtering, lifecycle and timed lyric handoff.
+Licensed under the Apache License, Version 2.0, reproduced below.
+
 ArkUI accidental touch protection
 Pocket detection adapted from AviumUI's MistouchPreventionWindowController,
 revision bafe10953e253ed787d9b176e93b479e17c7984e.
