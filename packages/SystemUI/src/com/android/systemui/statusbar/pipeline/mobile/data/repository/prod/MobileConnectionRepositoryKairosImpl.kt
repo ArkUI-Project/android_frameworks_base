@@ -288,7 +288,7 @@ constructor(
         }
 
     override val primaryLevel: State<Int> =
-        signalStrength.map { it?.level ?: SIGNAL_STRENGTH_NONE_OR_UNKNOWN }
+        signalStrength.map { it?.arkUiDisplayLevel() ?: SIGNAL_STRENGTH_NONE_OR_UNKNOWN }
 
     override val satelliteLevel: State<Int> = buildState {
         callbackEvents

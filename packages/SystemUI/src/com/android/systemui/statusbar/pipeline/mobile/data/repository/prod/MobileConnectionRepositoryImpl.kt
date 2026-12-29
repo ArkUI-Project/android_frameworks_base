@@ -273,7 +273,7 @@ class MobileConnectionRepositoryImpl(
     override val primaryLevel =
         callbackEvents
             .mapNotNull { it.onSignalStrengthChanged }
-            .map { it.signalStrength.level }
+            .map { it.signalStrength.arkUiDisplayLevel() }
             .stateIn(scope, SharingStarted.WhileSubscribed(), SIGNAL_STRENGTH_NONE_OR_UNKNOWN)
 
     override val satelliteLevel: StateFlow<Int> =
