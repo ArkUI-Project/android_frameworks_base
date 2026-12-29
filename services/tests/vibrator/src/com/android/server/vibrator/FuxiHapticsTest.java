@@ -35,14 +35,49 @@ public class FuxiHapticsTest {
     }
 
     @Test
-    public void balancedProfile_mapsBothEndsOfEveryBucket() {
-        int[] durations = {1, 15, 16, 25, 26, 35, 36, 45, 46, 55};
-        int[] ids = {8, 8, 2, 2, 7, 7, 1, 1, 4, 4};
-        for (int i = 0; i < durations.length; i++) {
+    public void appPulse_usesOwnPatternAndHonorsCutoff() {
+        for (int duration : new int[] {1, 20, 50}) {
             CombinedVibration.Mono result = (CombinedVibration.Mono)
-                    adapt(PROFILE, APP, TOUCH, tap(durations[i]));
-            assertThat(primitive(result.getEffect()).getPrimitiveId()).isEqualTo(ids[i]);
+                    adapt(PROFILE, APP, TOUCH, tap(duration));
+            assertThat(primitive(result.getEffect()).getPrimitiveId()).isEqualTo(1);
         }
+        CombinedVibration longer = tap(51);
+        assertThat(adapt(PROFILE, APP, TOUCH, longer)).isSameInstanceAs(longer);
+    }
+
+    @Test
+    public void override_roundTripsAndMatchesPreview() throws Exception {
+        FuxiHaptics.Action action = FuxiHaptics.Action.WECHAT;
+        FuxiHaptics.Pattern p = new FuxiHaptics.Pattern(3, 75, 2, 43, 50);
+        FuxiHaptics saved = new FuxiHaptics(true, true, 0, 80, 55,
+                PROFILE.withChange(action, p));
+        CombinedVibration.Mono result = (CombinedVibration.Mono)
+                adapt(saved, APP, TOUCH, tap(15));
+        assertThat(result.getEffect()).isEqualTo(PROFILE.compose(action, p, 1f));
+        VibrationEffect.Composed effect = (VibrationEffect.Composed) result.getEffect();
+        assertThat(effect.getSegments()).hasSize(2);
+        PrimitiveSegment second = (PrimitiveSegment) effect.getSegments().get(1);
+        assertThat(second.getDelay()).isEqualTo(43);
+        assertThat(second.getScale()).isWithin(0.001f).of(0.30f);
+        assertThat(saved.withChange(action, null)).isEqualTo("{}");
+        assertThat(new org.json.JSONObject(saved.exportProfile()).getJSONObject("patterns")
+                .length()).isEqualTo(FuxiHaptics.Action.values().length);
+    }
+
+    @Test
+    public void invalidSettings_fallBackOrClamp() {
+        FuxiHaptics.Action action = FuxiHaptics.Action.KEYBOARD_TAP;
+        for (String invalid : new String[] {"[", "{}", "[]", "[[[]]]", "x".repeat(8193)}) {
+            FuxiHaptics saved = new FuxiHaptics(true, true, 0, 80, 55, invalid);
+            assertThat(saved.get(action).wave).isEqualTo(PROFILE.get(action).wave);
+        }
+        FuxiHaptics.Pattern bounded = new FuxiHaptics(true, true, 0, 80, 55,
+                "{\"KEYBOARD_TAP\":[9,101,500,-1,90]}").get(action);
+        assertThat(bounded.wave).isEqualTo(8);
+        assertThat(bounded.strength).isEqualTo(100);
+        assertThat(bounded.count).isEqualTo(4);
+        assertThat(bounded.gap).isEqualTo(10);
+        assertThat(bounded.decay).isEqualTo(75);
     }
 
     @Test
@@ -53,7 +88,6 @@ public class FuxiHapticsTest {
             assertThat(adapt(PROFILE, APP, usage, effect)).isSameInstanceAs(effect);
         }
         assertThat(adapt(PROFILE, "other", TOUCH, effect)).isSameInstanceAs(effect);
-        assertThat(adapt(PROFILE, "com.dragon.read", TOUCH, effect)).isSameInstanceAs(effect);
         assertThat(adapt(null, APP, TOUCH, effect)).isSameInstanceAs(effect);
         assertThat(adapt(new FuxiHaptics(true, false, 0, 80, 55), APP, TOUCH, effect))
                 .isSameInstanceAs(effect);

@@ -667,30 +667,11 @@ public class VibratorManagerService extends IVibratorManagerService.Stub {
                 || composed.getRepeatIndex() >= 0 || composed.getSegments().size() != 1
                 || !(composed.getSegments().get(0) instanceof android.os.vibrator.StepSegment step)
                 || step.getFrequencyHz() != 0f || step.getAmplitude() == 0f
-                || step.getDuration() < 1 || step.getDuration() > 55) {
+                || step.getDuration() < 1 || step.getDuration() > 50) {
             return effect;
         }
-        if (!ime) {
-            if (!profile.apps || pkg == null) return effect;
-            switch (pkg) {
-                case "com.tencent.mm":
-                case "com.ss.android.ugc.aweme":
-                case "com.eg.android.AlipayGphone":
-                case "com.tencent.mobileqq":
-                case "com.xunmeng.pinduoduo":
-                case "com.autonavi.minimap":
-                case "tv.danmaku.bili":
-                    break;
-                case "com.dragon.read":
-                    // Only adapt brief taps. Preserve longer reading feedback.
-                    if (step.getDuration() > 15) return effect;
-                    break;
-                default:
-                    return effect;
-            }
-        }
-        return CombinedVibration.createParallel(
-                profile.shortPulse(step.getDuration(), step.getAmplitude(), ime));
+        VibrationEffect mapped = profile.shortPulse(pkg, step.getAmplitude(), ime);
+        return mapped == null ? effect : CombinedVibration.createParallel(mapped);
     }
 
     private HalVibration vibrateInternal(int uid, int deviceId, String opPkg,

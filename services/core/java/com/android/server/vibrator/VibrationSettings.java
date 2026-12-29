@@ -298,7 +298,8 @@ final class VibrationSettings {
                 Settings.System.getUriFor(Settings.System.KEYBOARD_VIBRATION_ENABLED));
         if (FuxiHaptics.SUPPORTED) {
             for (String key : new String[] {FuxiHaptics.ENABLED, FuxiHaptics.APPS,
-                    FuxiHaptics.STYLE, FuxiHaptics.TOUCH, FuxiHaptics.KEYBOARD}) {
+                    FuxiHaptics.STYLE, FuxiHaptics.TOUCH, FuxiHaptics.KEYBOARD,
+                    FuxiHaptics.OVERRIDES}) {
                 registerSettingsObserver(Settings.Secure.getUriFor(key));
             }
         }
