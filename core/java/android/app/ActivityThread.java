@@ -240,6 +240,7 @@ import android.window.WindowTokenClientController;
 import com.android.internal.R;
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
+import com.android.internal.arkui.AdSdkGuard;
 import com.android.internal.arkui.CompatibilitySettings;
 import com.android.internal.arkui.LineageTraceHider;
 import com.android.internal.app.IVoiceInteractor;
@@ -8117,7 +8118,17 @@ public final class ActivityThread extends ClientTransactionHandler
             }
             // If the app is being launched for full backup or restore, bring it up in
             // a restricted environment with the base application class.
+            final boolean guardAdSdks = !data.restrictedBackupMode && mCoreSettings != null
+                    && mCoreSettings.getInt(CompatibilitySettings.AD_SDK_GUARD_ACTIVE, 0) == 1;
+            if (guardAdSdks) {
+                AdSdkGuard.install(data.appInfo, data.info.getClassLoader());
+            }
             app = data.info.makeApplicationInner(data.restrictedBackupMode, null);
+            if (guardAdSdks) {
+                // Apps that unpack themselves have their real classes only now.
+                AdSdkGuard.install(data.appInfo, data.info.getClassLoader());
+                data.providers = AdSdkGuard.filterProviders(data.providers);
+            }
 
             // Propagate autofill compat state
             app.setAutofillOptions(data.autofillOptions);

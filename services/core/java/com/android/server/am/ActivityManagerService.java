@@ -412,6 +412,7 @@ import com.android.internal.annotations.CompositeRWLock;
 import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.app.IAppOpsActiveCallback;
+import com.android.internal.arkui.AdSdkGuard;
 import com.android.internal.app.IAppOpsCallback;
 import com.android.internal.app.IAppOpsService;
 import com.android.internal.app.ProcessMap;
@@ -1188,6 +1189,7 @@ public class ActivityManagerService extends IActivityManager.Stub
     final ContentProviderHelper mCpHelper;
 
     CoreSettingsObserver mCoreSettingsObserver;
+    volatile AdSdkGuardPolicy mAdSdkGuardPolicy;
 
     /**
      * All information we have collected about the runtime performance of
@@ -4851,7 +4853,7 @@ public class ActivityManagerService extends IActivityManager.Stub
                         preBindInfo.configuration,
                         app.getCompat(),
                         getCommonServicesLocked(app.isolated),
-                        mCoreSettingsObserver.getCoreSettings(),
+                        getCoreSettingsForApp(app, appInfo),
                         buildSerial,
                         autofillOptions,
                         contentCaptureOptions,
@@ -19932,6 +19934,24 @@ public class ActivityManagerService extends IActivityManager.Stub
                 }
             }
         });
+    }
+
+    private Bundle getCoreSettingsForApp(ProcessRecord app, ApplicationInfo appInfo) {
+        final Bundle coreSettings = mCoreSettingsObserver.getCoreSettings();
+        final AdSdkGuardPolicy policy = mAdSdkGuardPolicy;
+        return policy == null ? coreSettings
+                : policy.apply(coreSettings, appInfo, app.userId, app.isolated);
+    }
+
+    @Override
+    public void reportAdSdkBlocked(@NonNull String packageName, int libraries) {
+        final int uid = Binder.getCallingUid();
+        final int userId = UserHandle.getUserId(uid);
+        final AdSdkGuardPolicy policy = mAdSdkGuardPolicy;
+        if (policy != null && (libraries & ~AdSdkGuard.ALL) == 0 && libraries != 0
+                && getPackageManagerInternal().isSameApp(packageName, uid, userId)) {
+            policy.onBlocked(packageName, libraries, userId);
+        }
     }
 
     @Override

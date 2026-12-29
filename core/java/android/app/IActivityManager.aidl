@@ -1056,4 +1056,9 @@ interface IActivityManager {
      */
     oneway void reportOptimizationInfo(in IBinder app, in String compilerFilter,
             in String compilationReason);
+
+    /**
+     * Reports advertising libraries that were kept from starting in the calling app.
+     */
+    oneway void reportAdSdkBlocked(in String packageName, int libraries);
 }
