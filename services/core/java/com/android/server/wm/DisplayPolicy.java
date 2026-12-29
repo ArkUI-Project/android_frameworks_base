@@ -2984,6 +2984,14 @@ public class DisplayPolicy {
             }
         }
 
+        // Home draws the wallpaper edge-to-edge. Keep the gestural handle, without
+        // forcing a contrast strip. Do not change IME, multi-window or button navigation.
+        if (navBackgroundWin != null && navBackgroundWin.isActivityTypeHome()
+                && navBackgroundWin == mNavBarBackgroundWindowCandidate
+                && !multiWindowTaskVisible && !freeformRootTaskVisible
+                && com.android.internal.arkui.SystemBarFollowSettings.isGestureNavigation(mContext)) {
+            return clearNavBarOpaqueFlag(appearance) & ~APPEARANCE_SEMI_TRANSPARENT_NAVIGATION_BARS;
+        }
         if (!isFullyTransparentAllowed(navBackgroundWin, Type.navigationBars())) {
             appearance |= APPEARANCE_SEMI_TRANSPARENT_NAVIGATION_BARS;
         }

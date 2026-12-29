@@ -41,10 +41,9 @@ import com.android.internal.arkui.SmallWindowSettings;
 import java.util.function.ObjIntConsumer;
 
 /** The direct-launch transition shared by Sidebar and Wheel; never used by Recents gestures. */
-final class SmallWindowLaunchAnimation extends IRemoteTransition.Stub {
+public final class SmallWindowLaunchAnimation extends IRemoteTransition.Stub {
     private static final String TAG = "SmallWindowLaunch";
     private static final PathInterpolator WIDTH = new PathInterpolator(.18f, .90f, .25f, 1f);
-    private static final PathInterpolator HEIGHT = new PathInterpolator(.30f, .70f, .18f, 1f);
     private final Context mContext;
     private final Handler mMain;
     private final String mPackageName;
@@ -64,9 +63,9 @@ final class SmallWindowLaunchAnimation extends IRemoteTransition.Stub {
     private ScreenCaptureInternal.ScreenCaptureListener mCapture;
     private ObjIntConsumer<ScreenCaptureInternal.ScreenshotHardwareBuffer> mCaptureReply;
 
-    static void apply(Context context, Handler main, ActivityOptions options, String packageName) {
-        if (!WindowConfiguration.isMiniExtWindowMode(options.getLaunchWindowingMode())
-                || !SmallWindowSettings.isHyperOsMode(context)) return;
+    public static void apply(Context context, Handler main, ActivityOptions options,
+            String packageName) {
+        if (!WindowConfiguration.isMiniExtWindowMode(options.getLaunchWindowingMode())) return;
         options.setRemoteTransition(new RemoteTransition(
                 new SmallWindowLaunchAnimation(context, main, packageName),
                 "ArkUI direct small-window launch"));
@@ -141,10 +140,12 @@ final class SmallWindowLaunchAnimation extends IRemoteTransition.Stub {
             finish(true);
             return;
         }
-        capture();
+        // The standard style animates only the live leash, without taking a snapshot.
+        boolean perspective = SmallWindowSettings.isHyperOsMode(mContext);
+        if (perspective) capture();
         mFrame = new SurfaceControl.Transaction();
         mAnimator = ValueAnimator.ofFloat(0f, 1f);
-        mAnimator.setDuration(Math.round(420 * durationScale));
+        mAnimator.setDuration(Math.round((perspective ? 340 : 280) * durationScale));
         mAnimator.overrideDurationScale(1f);
         mAnimator.setInterpolator(new LinearInterpolator());
         mAnimator.addUpdateListener(value -> {
@@ -162,16 +163,17 @@ final class SmallWindowLaunchAnimation extends IRemoteTransition.Stub {
     private void applyFrame(SurfaceControl.Transaction t, float progress) {
         mProgress = progress;
         float scale = mChange.mPopUpView.mEndScale;
-        float sx = scale * (.78f + .22f * WIDTH.getInterpolation(progress));
-        float sy = scale * (.65f + .35f * HEIGHT.getInterpolation(progress));
+        float reveal = WIDTH.getInterpolation(progress);
+        float sx = scale * (.68f + .32f * reveal);
+        float sy = scale * (.68f + .32f * reveal);
         float centerX = mChange.mPopUpView.mEndPos.x + mCrop.width() * scale / 2f;
         float centerY = mChange.mPopUpView.mEndPos.y + mCrop.height() * scale / 2f
-                + 20f * mContext.getResources().getDisplayMetrics().density
+                + 36f * mContext.getResources().getDisplayMetrics().density
                         * (1f - WIDTH.getInterpolation(progress));
         float x = centerX - mCrop.width() * sx / 2f;
         float y = centerY - mCrop.height() * sy / 2f;
         mBounds.set(x, y, x + mCrop.width() * sx, y + mCrop.height() * sy);
-        float alpha = smooth(progress / .12f);
+        float alpha = smooth(progress / .28f);
         float blend = mCard == null ? 0f : 1f - smooth((progress - .68f) / .20f);
         float cardAlpha = alpha * blend;
         // The bitmap window is above the live task. Preserve total opacity while swapping.

@@ -601,6 +601,13 @@ public class StatusBarNotificationActivityStarter implements NotificationActivit
             options.setLaunchDisplayId(android.view.Display.DEFAULT_DISPLAY);
         }
         options.setLaunchWindowingMode(WINDOWING_MODE_MINI_WINDOW_EXT);
+        // Drag previews already animate to the final bounds. Only animate direct opens.
+        if (startBounds == null && options.getRemoteTransition() == null
+                && options.getRemoteAnimationAdapter() == null && row.getEntry() != null) {
+            com.android.systemui.arkui.SmallWindowLaunchAnimation.apply(
+                    mContextInteractor.getContext(), mMainThreadHandler, options,
+                    row.getEntry().getSbn().getPackageName());
+        }
         if (options.getSourceInfo() == null) {
             options.setSourceInfo(ActivityOptions.SourceInfo.TYPE_NOTIFICATION,
                     android.os.SystemClock.uptimeMillis());
