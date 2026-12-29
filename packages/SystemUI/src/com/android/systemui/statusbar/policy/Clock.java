@@ -512,6 +512,8 @@ public class Clock extends TextView implements
         mDrawSourceTypeface = null;
         mDrawTargetTypeface = null;
         mDrawClipRightExtension = 0;
+        // The reserved width stays. This also runs while a panel is opened after the look of the system
+        // changed, and the header would ignore the request for a new layout that follows.
     }
 
     public int getDrawTypographyClipRightExtension() {
@@ -533,6 +535,41 @@ public class Clock extends TextView implements
         // Keep one pixel for glyph antialiasing beyond the fractional advance. Layout itself
         // retains the full target font's width, baseline and AM/PM span measurements.
         mDrawClipRightExtension = (int) Math.ceil(Math.max(0f, sourceWidth - targetWidth)) + 1;
+        reserveWidthForAnyTime(paint);
+    }
+
+    /**
+     * The header is a MotionLayout, which ignores layout requests in the middle of a transition. A new minute with
+     * wider digits would then be cut at the width of the minute before, so there is always room for the widest time.
+     */
+    private void reserveWidthForAnyTime(TextPaint paint) {
+        final SpannableStringBuilder time = new SpannableStringBuilder(getText());
+        int digitsOfHour = 0;
+        while (digitsOfHour < time.length() && Character.isDigit(time.charAt(digitsOfHour))) {
+            digitsOfHour++;
+        }
+        if (digitsOfHour == 1) time.insert(0, "0");
+        final int width = (int) Math.ceil(Math.max(
+                widestTime(time, paint, mDrawSourceTypeface, mDrawSourceLetterSpacing),
+                widestTime(time, paint, mDrawTargetTypeface, mDrawTargetLetterSpacing)))
+                + 1 + super.getCompoundPaddingLeft() + super.getCompoundPaddingRight();
+        if (getMinWidth() != width) setMinWidth(width);
+    }
+
+    private static float widestTime(SpannableStringBuilder time, TextPaint paint,
+            Typeface typeface, float letterSpacing) {
+        paint.setTypeface(typeface);
+        paint.setLetterSpacing(letterSpacing);
+        String widest = "0";
+        for (char digit = '1'; digit <= '9'; digit++) {
+            final String candidate = String.valueOf(digit);
+            if (paint.measureText(candidate) > paint.measureText(widest)) widest = candidate;
+        }
+        final SpannableStringBuilder sample = new SpannableStringBuilder(time);
+        for (int i = 0; i < sample.length(); i++) {
+            if (Character.isDigit(sample.charAt(i))) sample.replace(i, i + 1, widest);
+        }
+        return Layout.getDesiredWidth(sample, paint);
     }
 
     @Override

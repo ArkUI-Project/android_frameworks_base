@@ -46,6 +46,7 @@ import com.android.internal.jank.InteractionJankMonitor.Configuration;
 import com.android.systemui.Flags;
 import com.android.systemui.Gefingerpoken;
 import com.android.systemui.res.R;
+import com.android.systemui.shade.ui.GlassTint;
 import com.android.systemui.shade.TouchLogger;
 import com.android.systemui.statusbar.NotificationShelf;
 import com.android.systemui.statusbar.notification.FakeShadowView;
@@ -164,7 +165,8 @@ public abstract class ActivatableNotificationView extends ExpandableOutlineView 
                 ? com.android.internal.R.color.materialColorSurfaceContainer
                 : com.android.internal.R.color.materialColorSurfaceContainerLow);
         return ColorUtils.setAlphaComponent(
-                baseColor, isNight ? GLASS_FILL_ALPHA_DARK : GLASS_FILL_ALPHA_LIGHT);
+                baseColor, GlassTint.cardAlpha(
+                        isNight ? GLASS_FILL_ALPHA_DARK : GLASS_FILL_ALPHA_LIGHT));
     }
 
     protected void updateColors() {

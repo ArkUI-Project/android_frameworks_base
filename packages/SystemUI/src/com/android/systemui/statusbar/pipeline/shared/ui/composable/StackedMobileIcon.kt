@@ -56,7 +56,8 @@ import com.android.systemui.statusbar.pipeline.mobile.ui.model.DualSim
 import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.StackedMobileIconViewModel
 import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIconDimensions.BarBaseHeightFiveBarsSp
 import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIconDimensions.BarBaseHeightFourBarsSp
-import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIconDimensions.BarsLevelIncrementSp
+import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIconDimensions.BarLevelIncrementFiveBarsSp
+import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIconDimensions.BarLevelIncrementFourBarsSp
 import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIconDimensions.BarsVerticalPaddingSp
 import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIconDimensions.ExclamationCutoutRadiusSp
 import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIconDimensions.ExclamationDiameterSp
@@ -166,6 +167,7 @@ private fun StackedMobileIcon(
             val barWidthPx = (size.width - totalPaddingWidthPx) / numberOfBars
             val dotHeightPx = SecondaryBarHeightSp.toPx()
             val baseBarHeightPx = dimensions.barBaseHeight.toPx()
+            val barIncrementPx = dimensions.barLevelIncrement.toPx()
 
             var xOffsetPx = 0f
             for (bar in 1..numberOfBars) {
@@ -183,7 +185,7 @@ private fun StackedMobileIcon(
 
                 // Top bars representing primary sim
                 if (bar <= viewModel.primary.numberOfLevels) {
-                    val barHeightPx = baseBarHeightPx + (BarsLevelIncrementSp.toPx() * (bar - 1))
+                    val barHeightPx = baseBarHeightPx + (barIncrementPx * (bar - 1))
                     val barYOffsetPx = dotYOffsetPx - verticalPaddingPx - barHeightPx
                     drawMobileIconBar(
                         level = viewModel.primary.level,
@@ -210,7 +212,7 @@ private fun DrawScope.drawMobileIconBar(
     topLeft: Offset,
     size: Size,
     activeColor: Color,
-    inactiveColor: Color = activeColor.copy(alpha = .3f),
+    inactiveColor: Color = activeColor.copy(alpha = .45f),
     cornerRadius: CornerRadius = CornerRadius(size.width / 2),
 ) {
     drawRoundRect(
@@ -258,6 +260,7 @@ private abstract class BarsDependentDimensions(
     val totalWidth: TextUnit,
     val barsHorizontalPadding: TextUnit,
     val barBaseHeight: TextUnit,
+    val barLevelIncrement: TextUnit,
 )
 
 private object FourBarsDimensions :
@@ -265,6 +268,7 @@ private object FourBarsDimensions :
         IconWidthFourBarsSp,
         HorizontalPaddingFourBarsSp,
         BarBaseHeightFourBarsSp,
+        BarLevelIncrementFourBarsSp,
     )
 
 private object FiveBarsDimensions :
@@ -272,6 +276,7 @@ private object FiveBarsDimensions :
         IconWidthFiveBarsSp,
         HorizontalPaddingFiveBarsSp,
         BarBaseHeightFiveBarsSp,
+        BarLevelIncrementFiveBarsSp,
     )
 
 private object StackedMobileIconDimensions {
@@ -280,8 +285,8 @@ private object StackedMobileIconDimensions {
     val IconPaddingSp = 4.sp
     val IconSpacingSp = 2.sp
     val BarsVerticalPaddingSp = 1.5.sp
-    val BarsLevelIncrementSp = 1.sp
-    val SecondaryBarHeightSp = 3.sp
+    // As high as a bar is wide: a round dot
+    val SecondaryBarHeightSp = 2.5.sp
     val RatIndicatorPaddingSp = 4.sp // 6.sp total between RAT and bars
     val RoamingIconHeightSp = 10.sp
     val RoamingIconPaddingTopSp = 1.sp
@@ -298,6 +303,8 @@ private object StackedMobileIconDimensions {
     val IconWidthFourBarsSp = 16.sp
     val HorizontalPaddingFiveBarsSp = 1.5.sp
     val HorizontalPaddingFourBarsSp = 2.sp
-    val BarBaseHeightFiveBarsSp = 3.5.sp
-    val BarBaseHeightFourBarsSp = 4.5.sp
+    val BarBaseHeightFiveBarsSp = 3.sp
+    val BarBaseHeightFourBarsSp = 3.5.sp
+    val BarLevelIncrementFiveBarsSp = 1.25.sp
+    val BarLevelIncrementFourBarsSp = 1.5.sp
 }

@@ -373,7 +373,7 @@ public class CarrierTextManager {
             subsIds[i] = subId;
             subOrderBySlot[slotId] = i;
             int simState = mKeyguardUpdateMonitor.getSimStateForSlotId(slotId);
-            CharSequence carrierName = subs.get(i).getCarrierName();
+            CharSequence carrierName = shortCarrierName(subs.get(i).getCarrierName());
             CharSequence carrierTextForSimState = getCarrierTextForSimState(simState, carrierName);
             mLogger.logUpdateLoopStart(subId, simState, String.valueOf(carrierName));
             if (carrierTextForSimState != null) {
@@ -436,7 +436,7 @@ public class CarrierTextManager {
             }
         }
 
-        if (TextUtils.isEmpty(displayText)) displayText = joinNotEmpty(mSeparator, carrierNames);
+        if (TextUtils.isEmpty(displayText)) displayText = joinNotEmpty("\n", carrierNames);
 
         displayText = updateCarrierTextWithSimIoError(displayText, carrierNames, subOrderBySlot,
                 allSimsMissing);
@@ -552,6 +552,16 @@ public class CarrierTextManager {
         }
 
         return carrierText;
+    }
+
+    /** "Network - Provider" does not fit next to the camera. People know their SIM by the latter. */
+    private static CharSequence shortCarrierName(CharSequence name) {
+        if (name == null) return null;
+        final String[] parts = name.toString().split("\\s+[-\u2013\u2014|]\\s+");
+        for (int i = parts.length - 1; i >= 0; i--) {
+            if (!parts[i].isBlank()) return parts[i];
+        }
+        return name;
     }
 
     /*

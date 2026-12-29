@@ -234,14 +234,15 @@ internal fun ToolIcon(
 
 @Composable
 internal fun AssistantBadge(modifier: Modifier = Modifier.size(32.dp), iconSize: Dp = 17.dp) {
+    val orbit = LocalOrbitLight.current
     val badgeShape = MaterialShapes.SoftBurst.toShape()
     Surface(
         modifier = modifier,
         shape = badgeShape,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        color = if (orbit) AssistantOrbit.Purple else MaterialTheme.colorScheme.primaryContainer,
+        contentColor = if (orbit) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(modifier = if (orbit) Modifier.orbitFill() else Modifier, contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(iconSize))
         }
     }
@@ -254,6 +255,7 @@ internal fun AssistantDrawer(host: AssistantOverlay) {
     val configured = host.configured
     val blurEnabled = LocalBlurEnabled.current
     val glowPalette = rememberGlowPalette()
+    val orbit = LocalOrbitLight.current
     val voiceShown = host.voice.visible
     val voiceReveal = animateFloatAsState(
         targetValue = if (voiceShown) 1f else 0f,
@@ -267,7 +269,7 @@ internal fun AssistantDrawer(host: AssistantOverlay) {
         label = "sheet expansion",
     )
     val backdropColor = animateColorAsState(
-        targetValue = if (voiceShown) glowPalette.primary else MaterialTheme.colorScheme.surfaceContainerLow,
+        targetValue = if (voiceShown) (if (orbit) AssistantOrbit.Blue else glowPalette.primary) else MaterialTheme.colorScheme.surfaceContainerLow,
         animationSpec = AssistantMotion.effects(),
         label = "backdrop color",
     )
@@ -790,6 +792,7 @@ private fun Composer(
     floatingBlurAlpha: () -> Float,
     glowPalette: GlowPalette,
 ) {
+    val orbit = LocalOrbitLight.current
     var more by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val blurEnabled = LocalBlurEnabled.current
@@ -822,7 +825,15 @@ private fun Composer(
                 val fade = (sin(t * PI).toFloat()).coerceIn(0f, 1f) * 0.85f
                 val startX = (t * 2.2f - 0.6f) * size.width
                 val brush = Brush.linearGradient(
-                    colors = listOf(
+                    colors = if (orbit) listOf(
+                        Color.Transparent,
+                        AssistantOrbit.Blue.copy(alpha = fade),
+                        AssistantOrbit.Purple.copy(alpha = fade),
+                        Color.White.copy(alpha = fade * 0.85f),
+                        AssistantOrbit.Pink.copy(alpha = fade),
+                        AssistantOrbit.Orange.copy(alpha = fade * 0.8f),
+                        Color.Transparent,
+                    ) else listOf(
                         Color.Transparent,
                         glowPalette.primary.copy(alpha = fade),
                         glowPalette.secondary.copy(alpha = fade),
@@ -1231,6 +1242,14 @@ private fun VoicePanel(host: AssistantOverlay, palette: GlowPalette) {
         animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), RepeatMode.Restart),
         label = "voice aura phase",
     )
+    val orbit = LocalOrbitLight.current
+    val orbitSeconds = if (orbit) auraTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = AssistantOrbit.PERIOD_SECONDS,
+        animationSpec = infiniteRepeatable(
+            tween((AssistantOrbit.PERIOD_SECONDS * 1000).toInt(), easing = LinearEasing), RepeatMode.Restart),
+        label = "voice orbit",
+    ) else null
     var samples by remember { mutableStateOf(List(32) { 0f }) }
     val listening = current.active && !current.preparing && !current.transcribing
     LaunchedEffect(listening) {
@@ -1243,36 +1262,37 @@ private fun VoicePanel(host: AssistantOverlay, palette: GlowPalette) {
     }
     Box(
         modifier = Modifier.fillMaxWidth().height(height)
-            .drawWithCache {
-                onDrawBehind {
-                    val pulse = 1f + level * 0.16f + 0.03f * sin(phase)
-                    val radius = maxOf(size.width * 0.82f, size.height * 1.48f) * pulse
-                    val driftX = cos(phase) * size.width * 0.06f
-                    val core = palette.secondary
-                    val mid = palette.primary
-                    val outer = palette.tertiary
-                    val primaryGlow = Brush.radialGradient(
-                        0f to core.copy(alpha = 0.86f),
-                        0.32f to mid.copy(alpha = 0.80f),
-                        0.60f to outer.copy(alpha = 0.64f),
-                        0.82f to mid.copy(alpha = 0.30f),
-                        0.95f to mid.copy(alpha = 0.08f),
-                        1f to mid.copy(alpha = 0f),
-                        center = Offset(size.width * 0.5f + driftX, radius * 0.94f),
-                        radius = radius,
-                    )
-                    val accentRadius = maxOf(size.width * 0.45f, size.height * 0.9f) * (1f + level * 0.22f)
-                    val accentGlow = Brush.radialGradient(
-                        0f to Color.White.copy(alpha = (0.28f + level * 0.22f).coerceIn(0f, 0.52f)),
-                        0.45f to core.copy(alpha = 0.26f),
-                        1f to Color.Transparent,
-                        center = Offset(size.width * 0.5f - driftX * 1.2f, size.height * 0.98f),
-                        radius = accentRadius,
-                    )
-                    drawRect(primaryGlow)
-                    drawRect(accentGlow)
-                }
-            }
+            .then(if (orbitSeconds != null) Modifier.voiceLight(seconds = { orbitSeconds.value }, level = { level })
+                else Modifier.drawWithCache {
+                    onDrawBehind {
+                        val pulse = 1f + level * 0.16f + 0.03f * sin(phase)
+                        val radius = maxOf(size.width * 0.82f, size.height * 1.48f) * pulse
+                        val driftX = cos(phase) * size.width * 0.06f
+                        val core = palette.secondary
+                        val mid = palette.primary
+                        val outer = palette.tertiary
+                        val primaryGlow = Brush.radialGradient(
+                            0f to core.copy(alpha = 0.86f),
+                            0.32f to mid.copy(alpha = 0.80f),
+                            0.60f to outer.copy(alpha = 0.64f),
+                            0.82f to mid.copy(alpha = 0.30f),
+                            0.95f to mid.copy(alpha = 0.08f),
+                            1f to mid.copy(alpha = 0f),
+                            center = Offset(size.width * 0.5f + driftX, radius * 0.94f),
+                            radius = radius,
+                        )
+                        val accentRadius = maxOf(size.width * 0.45f, size.height * 0.9f) * (1f + level * 0.22f)
+                        val accentGlow = Brush.radialGradient(
+                            0f to Color.White.copy(alpha = (0.28f + level * 0.22f).coerceIn(0f, 0.52f)),
+                            0.45f to core.copy(alpha = 0.26f),
+                            1f to Color.Transparent,
+                            center = Offset(size.width * 0.5f - driftX * 1.2f, size.height * 0.98f),
+                            radius = accentRadius,
+                        )
+                        drawRect(primaryGlow)
+                        drawRect(accentGlow)
+                    }
+                })
             .semantics {
                 customActions = listOf(
                     CustomAccessibilityAction(context.getString(R.string.cancel)) { host.voice.cancel(); true },

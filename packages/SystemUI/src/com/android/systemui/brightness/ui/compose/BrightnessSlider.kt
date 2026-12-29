@@ -31,6 +31,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.interaction.DragInteraction
@@ -127,6 +128,7 @@ import com.android.systemui.haptics.slider.SeekableSliderTrackerConfig
 import com.android.systemui.haptics.slider.SliderHapticFeedbackConfig
 import com.android.systemui.haptics.slider.compose.ui.SliderHapticsViewModel
 import com.android.systemui.lifecycle.rememberViewModel
+import com.android.systemui.qs.panels.ui.compose.infinitegrid.TileGlass
 import com.android.systemui.qs.ui.compose.borderOnFocus
 import com.android.systemui.res.R
 import com.android.systemui.utils.PolicyRestriction
@@ -291,8 +293,9 @@ fun BrightnessSlider(
                     }
                 }
             },
+            // The caller's modifier belongs to the row. Here as well it would draw everything twice.
             modifier =
-                modifier
+                Modifier
                     .weight(1f)
                     .sysuiResTag("slider")
                     .semantics(mergeDescendants = true) {
@@ -454,8 +457,7 @@ private fun drawAutoBrightnessButton(
     val isPressed by interactionSource.collectIsPressedAsState()
     val animatedCornerRadius by animateDpAsState(
         targetValue = when {
-            isPressed -> 10.dp
-            autoMode -> 14.dp
+            isPressed -> 18.dp
             else -> 24.dp
         },
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
@@ -470,7 +472,7 @@ private fun drawAutoBrightnessButton(
         targetValue = if (autoMode) {
             MaterialTheme.colorScheme.primary
         } else {
-            LocalAndroidColorScheme.current.surfaceEffect1
+            TileGlass.fill()
         },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "AutoBrightnessBackground",
@@ -504,6 +506,7 @@ private fun drawAutoBrightnessButton(
             }
             .clip(RoundedCornerShape(animatedCornerRadius))
             .background(backgroundColor)
+            .border(TileGlass.rim(), RoundedCornerShape(animatedCornerRadius))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null, // Disable ripple effect
@@ -617,7 +620,7 @@ data class ContainerColors(val idleColor: Color, val mirrorColor: Color) {
 private object Dimensions {
     val SliderBackgroundFrameSize = DpSize(10.dp, 6.dp)
     val SliderBackgroundRoundedCorner = 24.dp
-    val SliderTrackRoundedCorner = 16.dp
+    val SliderTrackRoundedCorner = 20.dp
     val IconSize = DpSize(28.dp, 28.dp)
     val IconPadding = 6.dp
     val ThumbTrackGapSize = 6.dp
@@ -663,7 +666,7 @@ object BrightnessSliderMotionTestKeys {
 private fun colors(): SliderColors {
     return SliderDefaults.colors()
         .copy(
-            inactiveTrackColor = LocalAndroidColorScheme.current.surfaceEffect1,
+            inactiveTrackColor = TileGlass.fill(),
             activeTickColor = MaterialTheme.colorScheme.onPrimary,
             inactiveTickColor = MaterialTheme.colorScheme.onSurface,
         )

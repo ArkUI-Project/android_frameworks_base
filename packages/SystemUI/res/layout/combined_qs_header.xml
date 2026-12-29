@@ -28,6 +28,7 @@ frame when animating QS <-> QQS transition
     android:minHeight="@dimen/large_screen_shade_header_min_height"
     android:clickable="false"
     android:focusable="true"
+    android:defaultFocusHighlightEnabled="false"
     android:paddingLeft="@dimen/qs_panel_padding"
     android:paddingRight="@dimen/qs_panel_padding"
     android:visibility="gone"

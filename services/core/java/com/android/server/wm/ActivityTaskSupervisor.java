@@ -1310,7 +1310,11 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
             return false;
         }
 
-        if ((displayContent.mDisplay.getFlags() & Display.FLAG_REAR) != 0) {
+        // The system's own rear display app may start apps there, and those their own activities.
+        if ((displayContent.mDisplay.getFlags() & Display.FLAG_REAR) != 0
+                && mService.checkPermission(INTERNAL_SYSTEM_WINDOW, callingPid, callingUid)
+                        != PERMISSION_GRANTED
+                && !displayContent.isUidPresent(callingUid)) {
             Slog.w(TAG, "Launch on display check: activity launch is not allowed on rear display");
             return false;
         }

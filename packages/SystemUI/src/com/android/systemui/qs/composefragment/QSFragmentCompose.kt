@@ -81,6 +81,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -92,6 +93,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -858,7 +860,19 @@ constructor(
     @Composable
     private fun ContentScope.QuickSettingsElement(modifier: Modifier = Modifier) {
         val qqsPadding = viewModel.qqsHeaderHeight
-        val qsExtraPadding = dimensionResource(R.dimen.qs_panel_padding_top)
+        // A separate page starts with the row of the status bar and the clock and date below it, see
+        // ShadeHeaderController. The first control is as high up as the first notification card.
+        val qsExtraPadding =
+            if (separatedShadeEnabled && qqsPadding > 0) {
+                val textRows =
+                    dimensionResource(R.dimen.ark_dual_notification_clock_height) +
+                        with(LocalDensity.current) { 32.sp.toDp() } +
+                        16.dp
+                maxOf(dimensionResource(R.dimen.ark_dual_notification_header_height), textRows) +
+                    8.dp
+            } else {
+                dimensionResource(R.dimen.qs_panel_padding_top)
+            }
         Column(
             modifier =
                 modifier.collapseExpandSemanticAction(

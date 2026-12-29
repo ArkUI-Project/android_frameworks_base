@@ -1686,8 +1686,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                 mArkAiPowerKeySession = session;
                 session.start();
                 mPowerKeyHandled = true;
-                performHapticFeedback(HapticFeedbackConstants.ASSISTANT_BUTTON,
-                        "Power - Long Press - ArkAI");
+                // The assistant answers with a cue that drives the motor itself. A vibration from
+                // here would still be running then and make the system drop the one of the cue.
+                if (!isArkAiCueExpected()) {
+                    performHapticFeedback(HapticFeedbackConstants.ASSISTANT_BUTTON,
+                            "Power - Long Press - ArkAI");
+                }
                 return;
             }
         }
@@ -1753,6 +1757,13 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                 msg.sendToTarget();
                 break;
         }
+    }
+
+    /** Whether ArkAI plays its cue when called now, under the same conditions as its AssistantSound. */
+    private boolean isArkAiCueExpected() {
+        final AudioManager audio = mContext.getSystemService(AudioManager.class);
+        return audio != null && audio.getMode() == AudioManager.MODE_NORMAL
+                && audio.getRingerModeInternal() != AudioManager.RINGER_MODE_SILENT;
     }
 
     /** A live physical key hold, shared with ArkAI through a per-invocation callback. */
@@ -5570,6 +5581,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             }
 
             case KeyEvent.KEYCODE_WAKEUP: {
+                if (wakeRearDisplayOnly(event, down)) {
+                    result &= ~ACTION_PASS_TO_USER;
+                    break;
+                }
                 notifyKeyGestureCompletedOnActionUp(event,
                         KeyGestureEvent.KEY_GESTURE_TYPE_WAKEUP);
                 result &= ~ACTION_PASS_TO_USER;
@@ -5964,6 +5979,26 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         }
 
         return 0;
+    }
+
+    /** A double tap on a rear display is for its own page, the device keeps sleeping. */
+    private boolean wakeRearDisplayOnly(KeyEvent event, boolean down) {
+        final int displayId = event.getDisplayId();
+        if (displayId == DEFAULT_DISPLAY || displayId == INVALID_DISPLAY) {
+            return false;
+        }
+        final Display display = mDisplayManager.getDisplay(displayId);
+        if (display == null || (display.getFlags() & Display.FLAG_REAR) == 0) {
+            return false;
+        }
+        if (down) {
+            final Intent intent = new Intent("org.lineageos.intent.action.REAR_DISPLAY_TAPPED")
+                    .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY
+                            | Intent.FLAG_RECEIVER_FOREGROUND);
+            mHandler.post(() -> mContext.sendBroadcastAsUser(intent, UserHandle.ALL,
+                    android.Manifest.permission.INTERNAL_SYSTEM_WINDOW));
+        }
+        return true;
     }
 
     private boolean shouldDispatchInputWhenNonInteractive(int displayId, int keyCode) {

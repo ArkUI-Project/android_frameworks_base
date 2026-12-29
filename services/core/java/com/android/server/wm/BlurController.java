@@ -40,7 +40,16 @@ import android.view.TunnelModeEnabledListener;
  */
 final class BlurController {
     private static final String ADVANCED_MATERIAL_SETTING = "arkui_advanced_material";
+    private static final String ADVANCED_MATERIAL_STYLE_SETTING = "arkui_advanced_material_style";
     private static final String ADVANCED_MATERIAL_PROP = "persist.sys.arkui.advanced_material";
+    // Values of the setting and, for each, the value of the property that BlurFilter reads.
+    private static final int STYLE_CLEAR = 0;
+    private static final int STYLE_STANDARD = 1;
+    private static final int STYLE_FROSTED = 2;
+    private static final String PROP_OFF = "0";
+    private static final String PROP_STANDARD = "1";
+    private static final String PROP_CLEAR = "2";
+    private static final String PROP_FROSTED = "3";
 
     private final Context mContext;
     private final RemoteCallbackList<ICrossWindowBlurEnabledListener>
@@ -52,9 +61,8 @@ final class BlurController {
     private boolean mInPowerSaveMode;
     private boolean mDisabledByThermal;
     private boolean mBlurDisabledSetting;
-    private boolean mAdvancedMaterialSetting;
-    private boolean mAdvancedMaterialApplied;
-    private boolean mAdvancedMaterialInitialized;
+    private String mAdvancedMaterialSetting;
+    private String mAdvancedMaterialApplied;
     private boolean mTunnelModeEnabled = false;
 
     private TunnelModeEnabledListener mTunnelModeListener =
@@ -98,16 +106,19 @@ final class BlurController {
                 });
         mBlurDisabledSetting = getBlurDisabledSetting();
 
+        final ContentObserver materialObserver = new ContentObserver(null) {
+            @Override
+            public void onChange(boolean selfChange) {
+                super.onChange(selfChange);
+                mAdvancedMaterialSetting = getAdvancedMaterialSetting();
+                updateBlurEnabled();
+            }
+        };
         context.getContentResolver().registerContentObserver(
-                Settings.Global.getUriFor(ADVANCED_MATERIAL_SETTING), false,
-                new ContentObserver(null) {
-                    @Override
-                    public void onChange(boolean selfChange) {
-                        super.onChange(selfChange);
-                        mAdvancedMaterialSetting = getAdvancedMaterialSetting();
-                        updateBlurEnabled();
-                    }
-                });
+                Settings.Global.getUriFor(ADVANCED_MATERIAL_SETTING), false, materialObserver);
+        context.getContentResolver().registerContentObserver(
+                Settings.Global.getUriFor(ADVANCED_MATERIAL_STYLE_SETTING), false,
+                materialObserver);
         mAdvancedMaterialSetting = getAdvancedMaterialSetting();
 
         powerManager.addThermalStatusListener((status) -> {
@@ -140,11 +151,10 @@ final class BlurController {
         synchronized (mLock) {
             final boolean newEnabled = CROSS_WINDOW_BLUR_SUPPORTED && !mBlurDisabledSetting
                     && !mInPowerSaveMode && !mTunnelModeEnabled && !mDisabledByThermal;
-            final boolean newAdvancedMaterial = newEnabled && mAdvancedMaterialSetting;
-            if (!mAdvancedMaterialInitialized || mAdvancedMaterialApplied != newAdvancedMaterial) {
-                mAdvancedMaterialInitialized = true;
+            final String newAdvancedMaterial = newEnabled ? mAdvancedMaterialSetting : PROP_OFF;
+            if (!newAdvancedMaterial.equals(mAdvancedMaterialApplied)) {
                 mAdvancedMaterialApplied = newAdvancedMaterial;
-                SystemProperties.set(ADVANCED_MATERIAL_PROP, newAdvancedMaterial ? "1" : "0");
+                SystemProperties.set(ADVANCED_MATERIAL_PROP, newAdvancedMaterial);
             }
             if (mBlurEnabled == newEnabled) {
                 return;
@@ -173,8 +183,16 @@ final class BlurController {
                 Settings.Global.DISABLE_WINDOW_BLURS, 0) == 1;
     }
 
-    private boolean getAdvancedMaterialSetting() {
-        return Settings.Global.getInt(mContext.getContentResolver(),
-                ADVANCED_MATERIAL_SETTING, 1) != 0;
+    private String getAdvancedMaterialSetting() {
+        if (Settings.Global.getInt(mContext.getContentResolver(),
+                ADVANCED_MATERIAL_SETTING, 1) == 0) {
+            return PROP_OFF;
+        }
+        return switch (Settings.Global.getInt(mContext.getContentResolver(),
+                ADVANCED_MATERIAL_STYLE_SETTING, STYLE_STANDARD)) {
+            case STYLE_CLEAR -> PROP_CLEAR;
+            case STYLE_FROSTED -> PROP_FROSTED;
+            default -> PROP_STANDARD;
+        };
     }
 }

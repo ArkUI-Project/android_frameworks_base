@@ -83,6 +83,7 @@ import com.android.systemui.scene.ui.view.WindowRootView;
 import com.android.systemui.shade.QSHeaderBoundsProvider;
 import com.android.systemui.shade.ShadeController;
 import com.android.systemui.shade.ShadeDisplayAware;
+import com.android.systemui.shade.ui.GlassTint;
 import com.android.systemui.shade.ShadeViewController;
 import com.android.systemui.statusbar.CommandQueue;
 import com.android.systemui.statusbar.DragDownHelper;
@@ -170,6 +171,7 @@ public class NotificationStackScrollLayoutController implements Dumpable {
     private final TunerService mTunerService;
     private final DynamicPrivacyController mDynamicPrivacyController;
     private final ConfigurationController mConfigurationController;
+    private final Runnable mGlassTintListener = this::onGlassTintChanged;
     private final MetricsLogger mMetricsLogger;
     private final ColorUpdateLogger mColorUpdateLogger;
 
@@ -217,6 +219,11 @@ public class NotificationStackScrollLayoutController implements Dumpable {
     private final NotificationListContainerImpl mNotificationListContainer =
             new NotificationListContainerImpl();
 
+    private void onGlassTintChanged() {
+        mColorUpdateLogger.logTriggerEvent("NSSLC.onGlassTintChanged()");
+        mView.updateBgColor();
+    }
+
     @VisibleForTesting
     final View.OnAttachStateChangeListener mOnAttachStateChangeListener =
             new View.OnAttachStateChangeListener() {
@@ -224,6 +231,7 @@ public class NotificationStackScrollLayoutController implements Dumpable {
                 public void onViewAttachedToWindow(View v) {
                     mColorUpdateLogger.logTriggerEvent("NSSLC.onViewAttachedToWindow()");
                     mConfigurationController.addCallback(mConfigurationListener);
+                    GlassTint.addListener(mGlassTintListener);
                     final int newBarState = mStatusBarStateController.getState();
                     if (newBarState != mBarState) {
                         mStateListener.onStateChanged(newBarState);
@@ -237,6 +245,7 @@ public class NotificationStackScrollLayoutController implements Dumpable {
                 public void onViewDetachedFromWindow(View v) {
                     mColorUpdateLogger.logTriggerEvent("NSSLC.onViewDetachedFromWindow()");
                     mConfigurationController.removeCallback(mConfigurationListener);
+                    GlassTint.removeListener(mGlassTintListener);
                     mStatusBarStateController.removeCallback(mStateListener);
                 }
             };

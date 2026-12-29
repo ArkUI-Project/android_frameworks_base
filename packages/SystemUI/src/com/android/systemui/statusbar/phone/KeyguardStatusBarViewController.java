@@ -270,7 +270,8 @@ public class KeyguardStatusBarViewController extends ViewController<KeyguardStat
 
                 @Override
                 public void onFinishedGoingToSleep(int why) {
-                    mFirstBypassAttempt = mKeyguardBypassController.getBypassEnabled();
+                    mFirstBypassAttempt = HIDE_DURING_FIRST_FACE_SCAN
+                            && mKeyguardBypassController.getBypassEnabled();
                     mDelayShowingKeyguardStatusBar = false;
                 }
             };
@@ -318,6 +319,12 @@ public class KeyguardStatusBarViewController extends ViewController<KeyguardStat
     private TintedIconManager mTintedIconManager;
 
     private float mKeyguardStatusBarAnimateAlpha = 1f;
+    /**
+     * Looking for a face takes up to five seconds. Without the status bar neither the carriers nor
+     * the battery could be read during that time, and never when the face opens the phone.
+     */
+    private static final boolean HIDE_DURING_FIRST_FACE_SCAN = false;
+
     /**
      * If face auth with bypass is running for the first time after you turn on the screen.
      * (From aod or screen off)
@@ -431,7 +438,8 @@ public class KeyguardStatusBarViewController extends ViewController<KeyguardStat
         mDreamViewModel = dreamViewModel;
         mKeyguardInteractor = keyguardInteractor;
 
-        mFirstBypassAttempt = mKeyguardBypassController.getBypassEnabled();
+        mFirstBypassAttempt = HIDE_DURING_FIRST_FACE_SCAN
+                && mKeyguardBypassController.getBypassEnabled();
         if (!SceneContainerFlag.isEnabled()) {
             mKeyguardStateController.addCallback(mKeyguardStateControllerCallback);
         }

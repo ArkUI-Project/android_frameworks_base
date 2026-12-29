@@ -74,10 +74,13 @@ internal class SpeechInput(private val context: Context, private val onText: (St
     @Volatile private var generation = 0
     @Volatile private var ending = false
     @Volatile private var hold = false
+    @Volatile private var cueMillis = 0L
 
-    fun start(hold: Boolean = false, allowCloud: Boolean = false) {
+    /** [cueMillis]: how long a cue still sounds; the microphone hears it, but nobody is speaking. */
+    fun start(hold: Boolean = false, allowCloud: Boolean = false, cueMillis: Long = 0L) {
         cancel()
         this.hold = hold
+        this.cueMillis = cueMillis
         val token = generation
         val config = store.read()
         val local = arkVoiceRecognizer(context)
@@ -201,7 +204,9 @@ internal class SpeechInput(private val context: Context, private val onText: (St
                 samples.limit(count / 2)
                 while (samples.hasRemaining()) { val value = samples.get().toDouble() / 32768; sum += value * value }
                 val rms = sqrt(sum / (count / 2)).toFloat()
-                if (rms > 0.014f) { heard = true; lastSpeech = SystemClock.uptimeMillis() }
+                if (rms > 0.014f && SystemClock.uptimeMillis() - began > cueMillis) {
+                    heard = true; lastSpeech = SystemClock.uptimeMillis()
+                }
                 main.post { if (token == generation) state = state.copy(level = (rms * 12f).coerceIn(0f, 1f)) }
                 if (!hold && heard && SystemClock.uptimeMillis() - lastSpeech > 1400) break
                 if (!heard && SystemClock.uptimeMillis() - began > 6000) break

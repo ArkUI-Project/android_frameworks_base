@@ -30,6 +30,12 @@ interface ShadeCarrierBinding {
 }
 
 object ShadeCarrierBinder {
+    private val SEPARATOR = Regex("\\s+[-\u2013\u2014|]\\s+")
+
+    /** "Network - Provider" does not fit. The provider is the name people know their SIM by. */
+    private fun shortName(name: String): String =
+        name.split(SEPARATOR).lastOrNull { it.isNotBlank() } ?: name
+
     /** Binds the view to the view-model, continuing to update the former based on the latter */
     @JvmStatic
     fun bind(
@@ -40,7 +46,7 @@ object ShadeCarrierBinder {
 
         carrierTextView.repeatWhenAttached {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch { viewModel.carrierName.collect { carrierTextView.text = it } }
+                launch { viewModel.carrierName.collect { carrierTextView.text = shortName(it) } }
             }
         }
 

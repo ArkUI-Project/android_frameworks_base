@@ -33,6 +33,7 @@
 #include "SkiaDisplayList.h"
 #include "StretchMask.h"
 #include "TransformCanvas.h"
+#include "utils/ContinuousCorner.h"
 
 namespace android {
 namespace uirenderer {
@@ -109,7 +110,14 @@ static void clipOutline(const Outline& outline, SkCanvas* canvas, const SkRect* 
         if (pendingClip && !pendingClip->contains(rect)) {
             canvas->clipRect(*pendingClip);
         }
-        canvas->clipRRect(SkRRect::MakeRectXY(rect, radius, radius), SkClipOp::kIntersect, true);
+        const SkMatrix matrix = canvas->getTotalMatrix();
+        if (ContinuousCorner::applies(rect, radius, radius) && !matrix.hasPerspective()) {
+            canvas->clipRect(rect, SkClipOp::kIntersect, true);
+            canvas->clipShader(ContinuousCorner::makeClip(rect, radius, matrix.mapRadius(1.f)));
+        } else {
+            canvas->clipRRect(SkRRect::MakeRectXY(rect, radius, radius), SkClipOp::kIntersect,
+                              true);
+        }
     } else {
         if (pendingClip) {
             (void)rect.intersect(*pendingClip);

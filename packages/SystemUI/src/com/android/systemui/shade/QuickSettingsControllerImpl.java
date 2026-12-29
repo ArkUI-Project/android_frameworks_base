@@ -1399,6 +1399,7 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
         boolean dualShade = isDualShadeEnabled() && mBarState == SHADE;
         updateDualShadeEntryMotion(dualShade);
         mShadeRepository.setLegacySeparatedShadeEnabled(dualShade);
+        mScrimController.setSeparatedShade(dualShade);
         boolean dualControlCenter = dualShade && mDualShadeShowingQs;
         if (mQs instanceof QSFragmentCompose fragment) {
             fragment.setControlCenterEnabled(dualShade);

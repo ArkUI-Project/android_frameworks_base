@@ -168,6 +168,8 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
     var shortcuts by remember { mutableStateOf(shortcutTitles.keys.associateWith {
         AssistantInvocation.action(activity, it, Process.myUserHandle().identifier) }) }
     var shortcutEditing by remember { mutableStateOf<String?>(null) }
+    var lightStyle by remember { mutableStateOf(store.lightStyle) }
+    var lightEditing by remember { mutableStateOf(false) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     val main = remember { Handler(Looper.getMainLooper()) }
     var testClient by remember { mutableStateOf<AiClient?>(null) }
@@ -303,6 +305,9 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                             override val onCheckedChange: (Boolean) -> Unit = { save(config.copy(control = it)) }
                         })
                         SettingsCell(R.string.blocked_apps, activity.getString(R.string.blocked_count, blocked.size)) { page = "apps" }
+                        SettingsCell(R.string.light_style, stringResource(
+                            if (lightStyle == AssistantLightStyle.ORBIT) R.string.light_style_orbit
+                            else R.string.light_style_theme)) { lightEditing = true }
                     }
                     Category(PersonaText.of(activity, "Personalization", "个性化")) {
                         LabeledCell(PersonaText.of(activity, "Personality", "人格"), PersonaText.summary(activity, persona)) { page = "persona" }
@@ -423,6 +428,28 @@ private fun ConfigScreen(activity: AssistantSettingsActivity, requestRemove: Boo
                 }
             } },
             confirmButton = { TextButton(onClick = { shortcutEditing = null }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
+    }
+    if (lightEditing) {
+        AlertDialog(onDismissRequest = { lightEditing = false },
+            shape = RoundedCornerShape(28.dp),
+            title = { Text(stringResource(R.string.light_style)) },
+            text = { Column {
+                listOf(
+                    Triple(AssistantLightStyle.THEME, R.string.light_style_theme, R.string.light_style_theme_summary),
+                    Triple(AssistantLightStyle.ORBIT, R.string.light_style_orbit, R.string.light_style_orbit_summary),
+                ).forEach { (style, title, summary) ->
+                    androidx.compose.material3.ListItem(
+                        modifier = Modifier.fillMaxWidth().selectable(
+                            selected = lightStyle == style,
+                            role = androidx.compose.ui.semantics.Role.RadioButton,
+                            onClick = { store.lightStyle = style; lightStyle = style; lightEditing = false }),
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                        headlineContent = { Text(stringResource(title)) },
+                        supportingContent = { Text(stringResource(summary)) },
+                        leadingContent = { RadioButton(selected = lightStyle == style, onClick = null) })
+                }
+            } },
+            confirmButton = { TextButton(onClick = { lightEditing = false }, shapes = ButtonDefaults.shapes()) { Text(stringResource(R.string.cancel)) } })
     }
     if (editing == "provider_picker") {
         ProviderPicker(config, { editing = "" }) { id -> save(config.copy(providerId = id)); editing = "" }

@@ -44,6 +44,7 @@ import com.android.systemui.volume.dialog.ringer.ui.viewmodel.RingerDrawerState
 import com.android.systemui.volume.dialog.ringer.ui.viewmodel.RingerViewModel
 import com.android.systemui.volume.dialog.ringer.ui.viewmodel.RingerViewModelState
 import com.android.systemui.volume.dialog.ringer.ui.viewmodel.VolumeDialogRingerDrawerViewModel
+import com.android.systemui.volume.dialog.ui.VolumeDialogBackground
 import com.android.systemui.volume.dialog.ui.binder.ViewBinder
 import com.android.systemui.volume.dialog.ui.utils.suspendAnimate
 import com.android.systemui.volume.dialog.ui.viewmodel.VolumeDialogViewModel
@@ -80,8 +81,10 @@ constructor(
     private val rgbEvaluator = ArgbEvaluator()
 
     override fun CoroutineScope.bind(view: View) {
-        val volumeDialogBackgroundView = view.requireViewById<View>(R.id.volume_dialog_background)
+        val dialogBackground =
+            VolumeDialogBackground(view.requireViewById(R.id.volume_dialog_background))
         val ringerBackgroundView = view.requireViewById<View>(R.id.ringer_buttons_background)
+        val ringerBackground = VolumeDialogBackground(ringerBackgroundView)
         val drawerContainer = view.requireViewById<MotionLayout>(R.id.volume_ringer_drawer)
 
         val unselectedButtonUiModel = RingerButtonUiModel.getUnselectedButton(view.context)
@@ -94,32 +97,17 @@ constructor(
             view.context.resources.getDimensionPixelSize(
                 R.dimen.volume_dialog_background_corner_radius
             )
-        val bottomDefaultRadius = volumeDialogBgFullRadius.toFloat()
-        val bottomCornerRadii =
-            floatArrayOf(
-                0F,
-                0F,
-                0F,
-                0F,
-                bottomDefaultRadius,
-                bottomDefaultRadius,
-                bottomDefaultRadius,
-                bottomDefaultRadius,
-            )
         var backgroundAnimationProgress: Float by
             Delegates.observable(0F) { _, _, progress ->
-                ringerBackgroundView.applyCorners(
-                    fullRadius = volumeDialogBgFullRadius,
-                    diff = volumeDialogBgFullRadius - volumeDialogBgSmallRadius,
-                    progress,
+                ringerBackground.setCorners(
+                    volumeDialogBgFullRadius -
+                        progress * (volumeDialogBgFullRadius - volumeDialogBgSmallRadius)
                 )
             }
         val ringerDrawerTransitionListener = VolumeDialogRingerDrawerTransitionListener {
             backgroundAnimationProgress = it
         }
         drawerContainer.setTransitionListener(ringerDrawerTransitionListener)
-        volumeDialogBackgroundView.background = volumeDialogBackgroundView.background.mutate()
-        ringerBackgroundView.background = ringerBackgroundView.background.mutate()
         launchTraced("VDRVB#addTouchableBounds") {
             dialogViewModel.addTouchableBounds(ringerBackgroundView)
         }
@@ -142,8 +130,7 @@ constructor(
 
                         // Set up view background and visibility
                         drawerContainer.visibility = View.VISIBLE
-                        (volumeDialogBackgroundView.background as GradientDrawable).cornerRadii =
-                            bottomCornerRadii
+                        dialogBackground.setCorners(0f, volumeDialogBgFullRadius.toFloat())
                         when (uiModel.drawerState) {
                             is RingerDrawerState.Initial -> {
                                 drawerContainer.animateAndBindDrawerButtons(
@@ -229,16 +216,12 @@ constructor(
                                 drawerContainer.transitionToState(
                                     R.id.volume_dialog_ringer_drawer_open
                                 )
-                                ringerBackgroundView.background =
-                                    ringerBackgroundView.background.mutate()
                             }
                         }
                     }
                     is RingerViewModelState.Unavailable -> {
                         drawerContainer.visibility = View.GONE
-                        volumeDialogBackgroundView.setBackgroundResource(
-                            R.drawable.volume_dialog_background
-                        )
+                        dialogBackground.setCorners(volumeDialogBgFullRadius.toFloat())
                     }
                 }
             }
@@ -435,12 +418,6 @@ constructor(
                 background.invalidateSelf()
             }
         }
-    }
-
-    private fun View.applyCorners(fullRadius: Int, diff: Int, progress: Float) {
-        val radius = fullRadius - progress * diff
-        (background as GradientDrawable).cornerRadius = radius
-        background.invalidateSelf()
     }
 }
 

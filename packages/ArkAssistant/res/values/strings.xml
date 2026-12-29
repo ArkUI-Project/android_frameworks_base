@@ -112,6 +112,11 @@
     <string name="moving_background">Moving to the background</string>
     <string name="background_transfer_failed">Could not move this app to the background. The task is paused.</string>
     <string name="background_summary">Run the app on an independent virtual screen</string>
+    <string name="light_style">Wake light</string>
+    <string name="light_style_theme">Edge glow</string>
+    <string name="light_style_theme_summary">Runs once around the edge in your theme colors</string>
+    <string name="light_style_orbit">Orbiting colors</string>
+    <string name="light_style_orbit_summary">Four colors keep circling over the whole screen</string>
     <string name="assistant_behavior">Assistant</string>
     <string name="advanced">Advanced</string>
     <string name="blocked_apps">Blocked apps</string>

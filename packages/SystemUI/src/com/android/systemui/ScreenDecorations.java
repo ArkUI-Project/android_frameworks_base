@@ -510,7 +510,7 @@ public class ScreenDecorations implements
         mDebugRoundedCornerFactory =
                 new RoundedCornerDecorProviderFactory(mDebugRoundedCornerDelegate);
         mCutoutFactory = getCutoutFactory();
-        mHwcScreenDecorationSupport = mContext.getDisplay().getDisplayDecorationSupport();
+        mHwcScreenDecorationSupport = getHwcScreenDecorationSupport();
         updateHwLayerRoundedCornerDrawable();
         setupDecorations();
         setupCameraListener();
@@ -568,7 +568,7 @@ public class ScreenDecorations implements
                 if (!Objects.equals(newUniqueId, mDisplayUniqueId)) {
                     mDisplayUniqueId = newUniqueId;
                     final DisplayDecorationSupport newScreenDecorationSupport =
-                            mContext.getDisplay().getDisplayDecorationSupport();
+                            getHwcScreenDecorationSupport();
 
                     mRoundedCornerResDelegate.updateDisplayUniqueId(newUniqueId, null);
 
@@ -908,6 +908,13 @@ public class ScreenDecorations implements
         lp.setTitle(getWindowTitleByPos(pos));
         lp.gravity = getOverlayWindowGravity(pos);
         return lp;
+    }
+
+    /** Null where the composer would leave the mask to the GPU, for every frame. */
+    @Nullable
+    private DisplayDecorationSupport getHwcScreenDecorationSupport() {
+        return mContext.getResources().getBoolean(R.bool.config_useHwcScreenDecorations)
+                ? mContext.getDisplay().getDisplayDecorationSupport() : null;
     }
 
     private WindowManager.LayoutParams getHwcWindowLayoutParams() {

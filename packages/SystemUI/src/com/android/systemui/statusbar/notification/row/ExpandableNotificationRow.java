@@ -3104,6 +3104,10 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
         updateChildrenVisibility();
         updateClipping();
         mBackgroundNormal.setExpandAnimationRunning(expandAnimationRunning);
+        if (!expandAnimationRunning) {
+            // Launch parameters wrote the background radii directly, bypassing Roundable.
+            applyRoundnessAndInvalidate();
+        }
     }
 
     private void setChildIsExpanding(boolean isExpanding) {
@@ -4877,8 +4881,13 @@ public class ExpandableNotificationRow extends ActivatableNotificationView
         invalidate();
     }
 
+    /** Whether this row is a card of its own with a gap to its neighbours, see above. */
+    boolean drawsSeparateCard() {
+        return mDualNotificationLayout && !isChildInGroup() && !mOnKeyguard;
+    }
+
     private void updateDualNotificationRoundness() {
-        if (mDualNotificationLayout && !isChildInGroup() && !mOnKeyguard) {
+        if (drawsSeparateCard()) {
             requestRoundness(1f, 1f, ARK_DUAL_NOTIFICATION, /* animate= */ false);
         } else {
             requestRoundnessReset(ARK_DUAL_NOTIFICATION, /* animate= */ false);

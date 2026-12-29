@@ -112,6 +112,11 @@
     <string name="moving_background">正在转入后台</string>
     <string name="background_transfer_failed">此应用未能转入后台，任务已暂停。</string>
     <string name="background_summary">在独立虚拟屏幕中运行应用，前台可继续使用</string>
+    <string name="light_style">唤醒光效</string>
+    <string name="light_style_theme">边缘光</string>
+    <string name="light_style_theme_summary">沿屏幕边缘环绕一次，颜色跟随主题</string>
+    <string name="light_style_orbit">环绕彩光</string>
+    <string name="light_style_orbit_summary">四种颜色持续环绕整个屏幕</string>
     <string name="assistant_behavior">助手行为</string>
     <string name="advanced">进阶</string>
     <string name="blocked_apps">应用黑名单</string>

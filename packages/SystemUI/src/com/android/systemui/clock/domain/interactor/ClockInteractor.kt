@@ -16,9 +16,11 @@
 
 package com.android.systemui.clock.domain.interactor
 
+import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.icu.text.DateFormat
 import android.icu.text.DisplayContext
 import android.os.UserHandle
@@ -45,6 +47,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -66,7 +69,13 @@ constructor(
 ) {
     /** [Flow] that emits `Unit` whenever the timezone or locale has changed. */
     val onTimezoneOrLocaleChanged: Flow<Unit> =
-        broadcastFlowForActions(Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_LOCALE_CHANGED)
+        merge(
+                broadcastFlowForActions(
+                    Intent.ACTION_TIMEZONE_CHANGED,
+                    Intent.ACTION_LOCALE_CHANGED,
+                ),
+                configurationLocaleChanges(),
+            )
             .emitOnStart()
 
     /** [StateFlow] that emits whether the clock should show seconds. */
@@ -166,6 +175,29 @@ constructor(
             user = user,
         )
     }
+
+    /**
+     * Returns a `Flow` that emits whenever the locales of this process have changed.
+     *
+     * [Intent.ACTION_LOCALE_CHANGED] can be handled before the main thread has applied the new
+     * configuration. [Locale.getDefault] is still the previous locale then, and formats made from it
+     * would be kept until the next change.
+     */
+    private fun configurationLocaleChanges(): Flow<Unit> =
+        conflatedCallbackFlow {
+                val callbacks =
+                    object : ComponentCallbacks {
+                        override fun onConfigurationChanged(newConfig: Configuration) {
+                            trySend(newConfig.locales)
+                        }
+
+                        @Deprecated("Deprecated in Java") override fun onLowMemory() {}
+                    }
+                context.registerComponentCallbacks(callbacks)
+                awaitClose { context.unregisterComponentCallbacks(callbacks) }
+            }
+            .distinctUntilChanged()
+            .map {}
 
     private fun getFormatFromPattern(pattern: String?): DateFormat {
         return DateFormat.getInstanceForSkeleton(pattern, Locale.getDefault()).apply {

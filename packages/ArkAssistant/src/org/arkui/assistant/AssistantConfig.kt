@@ -78,6 +78,13 @@ class ConfigStore(private val context: Context) {
         Settings.Secure.putInt(context.contentResolver, AssistantProtocol.ENABLED, if (value) 1 else 0)
     }
 
+    /** The light the assistant wakes with. Until the user chooses one, the device decides. */
+    var lightStyle: AssistantLightStyle
+        get() = AssistantLightStyle.entries.firstOrNull { it.name == prefs.getString("light_style", null) }
+            ?: if (context.resources.getBoolean(R.bool.config_orbit_light)) AssistantLightStyle.ORBIT
+            else AssistantLightStyle.THEME
+        set(value) { prefs.edit().putString("light_style", value.name).apply() }
+
     /** Whether the user confirmed the data-use notice shown when enabling ArkAI. */
     fun privacyAcknowledged(): Boolean = prefs.getBoolean("privacy_ack", false)
 
