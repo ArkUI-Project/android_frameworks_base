@@ -396,8 +396,13 @@ public class DisplayBrightnessStrategySelector {
         // a user can define a different display state (displayPowerRequest.dozeScreenState) too
         // in the request with the Doze policy and user might request an override to force certain
         // brightness.
+        // The dream is on the default display. A window on another one may know better.
+        final boolean ownBrightness = mDisplayId != Display.DEFAULT_DISPLAY
+                && BrightnessUtils.isValidBrightnessValue(
+                        mOverrideBrightnessStrategy.getWindowManagerBrightnessOverride());
+
         return displayPowerRequest.policy == POLICY_DOZE && normalBrightnessExceptionCheck
-                && overrideDozeBrightnessCheck;
+                && overrideDozeBrightnessCheck && !ownBrightness;
     }
 
     @VisibleForTesting
