@@ -6329,6 +6329,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         mRequestedOrSleepingDefaultDisplay = true;
         mIsGoingToSleep = true;
         setPendingSleepingGroup(displayGroupId);
+        mDefaultDisplayPolicy.startedGoingToSleep();
 
         if (mKeyguardDelegate != null) {
             if (com.android.server.power.feature.flags.Flags.extraLoggingSeparateTimeout()) {
@@ -6405,6 +6406,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         mIsGoingToSleep = false;
         setPendingWakingUpGroup(displayGroupId);
         mDefaultDisplayPolicy.setAwake(true);
+        mDefaultDisplayPolicy.startedWakingUp();
 
         // Since goToSleep performs these functions synchronously, we must
         // do the same here.  We cannot post this work to a handler because

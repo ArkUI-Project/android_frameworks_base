@@ -6755,6 +6755,23 @@ public class NotificationStackScrollLayout
         }
     }
 
+    /**
+     * Vertical limits of what this view draws of its children, in its own coordinates. The glass of
+     * the cards is drawn by the compositor and has to follow them separately.
+     *
+     * @return whether there are limits
+     */
+    public boolean getVerticalContentClip(int[] outTopBottom) {
+        if (!mShouldUseRoundedRectClipping || mLaunchingNotification) {
+            return false;
+        }
+        final int yTranslation = SceneContainerFlag.isEnabled() ? 0
+                : mRoundedRectClippingYTranslation;
+        outTopBottom[0] = mRoundedRectClippingTop + yTranslation;
+        outTopBottom[1] = mRoundedRectClippingBottom + yTranslation;
+        return true;
+    }
+
     private void applyClipToCanvas(Canvas canvas) {
         if (mShouldUseRoundedRectClipping) {
             // clip by the positive path if it is defined
