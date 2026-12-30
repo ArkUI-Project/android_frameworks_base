@@ -105,9 +105,19 @@ class AssistantActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
         overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
-        startService(Intent(this, AssistantService::class.java).setAction(
-            if (intent.getBooleanExtra("progress", false)) AssistantService.PROGRESS else AssistantService.SHOW))
-        finish()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (isFinishing) return
+        try {
+            startService(Intent(this, AssistantService::class.java).setAction(
+                if (intent.getBooleanExtra("progress", false)) AssistantService.PROGRESS else AssistantService.SHOW))
+        } catch (e: android.app.BackgroundServiceStartNotAllowedException) {
+            android.util.Log.w("ArkAssistant", "Assistant service launch rejected", e)
+        } finally {
+            finish()
+        }
     }
 }
 

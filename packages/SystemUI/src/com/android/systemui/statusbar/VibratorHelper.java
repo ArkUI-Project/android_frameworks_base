@@ -157,6 +157,15 @@ public class VibratorHelper {
     /**
      * Perform vibration when biometric authentication success
      */
+    public boolean playFuxiUnlock(boolean success) {
+        if (!com.android.internal.arkui.FuxiHaptics.SUPPORTED || !hasVibrator()) return false;
+        mVibrator.performHapticFeedback(success
+                        ? android.view.HapticFeedbackConstants.BIOMETRIC_CONFIRM
+                        : android.view.HapticFeedbackConstants.BIOMETRIC_REJECT,
+                android.os.VibrationAttributes.USAGE_UNKNOWN, "DeviceEntry", 0, 0);
+        return true;
+    }
+
     public void vibrateAuthSuccess(String reason) {
         vibrate(Process.myUid(),
                 "com.android.systemui",

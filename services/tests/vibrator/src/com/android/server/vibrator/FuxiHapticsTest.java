@@ -60,6 +60,19 @@ public class FuxiHapticsTest {
         }
     }
 
+    @Test
+    public void nativeRepeat_preservesGapAndDelay() {
+        for (int wave = 9; wave <= 11; wave++) {
+            FuxiHaptics.Pattern p = new FuxiHaptics.Pattern(wave, 100, 3, 42, 0, 5, 0, 0, 0);
+            VibrationEffect.Composed effect = (VibrationEffect.Composed) PROFILE.compose(
+                    FuxiHaptics.Action.OVERVIEW, p, 1f);
+            assertThat(effect.getSegments()).hasSize(6);
+            assertThat(effect.getSegments().get(0).getDuration()).isEqualTo(5L);
+            assertThat(effect.getSegments().get(2).getDuration()).isEqualTo(42L);
+            assertThat(effect.getSegments().get(4).getDuration()).isEqualTo(42L);
+        }
+    }
+
     private static CombinedVibration tap(int ms) {
         return CombinedVibration.createParallel(VibrationEffect.createOneShot(ms, 255));
     }

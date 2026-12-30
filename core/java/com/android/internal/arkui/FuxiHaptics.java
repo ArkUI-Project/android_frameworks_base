@@ -34,6 +34,12 @@ public final class FuxiHaptics {
     public final int touch;
     public final int keyboard;
 
+    private String imePackage;
+
+    public boolean isKeyboard(String pkg) {
+        return pkg != null && pkg.equals(imePackage);
+    }
+
     public FuxiHaptics(ContentResolver cr, int user) {
         this(Settings.Secure.getIntForUser(cr, ENABLED, 1, user) == 1,
                 Settings.Secure.getIntForUser(cr, APPS, 1, user) == 1,
@@ -41,6 +47,8 @@ public final class FuxiHaptics {
                 Settings.Secure.getIntForUser(cr, TOUCH, DEFAULT_TOUCH, user),
                 Settings.Secure.getIntForUser(cr, KEYBOARD, DEFAULT_KEYBOARD, user),
                 Settings.Secure.getStringForUser(cr, OVERRIDES, user));
+        String ime = Settings.Secure.getStringForUser(cr, Settings.Secure.DEFAULT_INPUT_METHOD, user);
+        if (ime != null && ime.indexOf('/') > 0) imePackage = ime.substring(0, ime.indexOf('/'));
     }
 
     @com.android.internal.annotations.VisibleForTesting
@@ -102,6 +110,8 @@ public final class FuxiHaptics {
         LONG_PRESS_POWER_BUTTON(HapticFeedbackConstants.LONG_PRESS_POWER_BUTTON, 2, 94),
         BIOMETRIC_CONFIRM(HapticFeedbackConstants.BIOMETRIC_CONFIRM, 1, 86),
         BIOMETRIC_REJECT(HapticFeedbackConstants.BIOMETRIC_REJECT, 2, 90),
+        OVERVIEW(-101, 1, 85),
+        SMALL_WINDOW(-102, 7, 75),
         KEYBOARD_TAP(HapticFeedbackConstants.KEYBOARD_TAP, 7, 100),
         KEYBOARD_RELEASE(HapticFeedbackConstants.KEYBOARD_RELEASE, 8, 47),
         IME(Integer.MIN_VALUE, 7, 92),
@@ -317,6 +327,7 @@ public final class FuxiHaptics {
         if (base.style != root.getInt("style") || base.touch != root.getInt("touch")
                 || base.keyboard != root.getInt("keyboard")) throw new JSONException("Range");
         for (Action a : ACTIONS) {
+            if ((a == Action.OVERVIEW || a == Action.SMALL_WINDOW) && !rows.has(a.name())) continue;
             JSONObject row = rows.getJSONObject(a.name());
             boolean timed = "timed".equals(row.getString("mode"));
             JSONArray curve = row.optJSONArray("curve");
@@ -394,7 +405,14 @@ public final class FuxiHaptics {
         if (p.wave >= 9) {
             int effect = p.wave == 9 ? VibrationEffect.EFFECT_TICK
                     : p.wave == 10 ? VibrationEffect.EFFECT_CLICK : VibrationEffect.EFFECT_DOUBLE_CLICK;
-            return VibrationEffect.createPredefined(effect);
+            VibrationEffect click = VibrationEffect.createPredefined(effect);
+            if (p.count == 1 && p.delayMs == 0) return click;
+            VibrationEffect.Composition seq = VibrationEffect.startComposition();
+            for (int i = 0; i < p.count; i++) {
+                seq.addOffDuration(java.time.Duration.ofMillis(i == 0 ? p.delayMs : p.gap));
+                seq.addEffect(click);
+            }
+            return seq.compose();
         }
         if (p.durationMs > 0) return timedPulse(p, scale);
         VibrationEffect.Composition result = VibrationEffect.startComposition();
@@ -435,6 +453,18 @@ public final class FuxiHaptics {
         }
         return VibrationEffect.createWaveform(java.util.Arrays.copyOf(times, index),
                 java.util.Arrays.copyOf(levels, index), -1);
+    }
+
+    public static boolean playLauncher(android.content.Context context, Action action) {
+        if (!SUPPORTED) return false;
+        android.os.Vibrator vibrator = context.getSystemService(android.os.Vibrator.class);
+        if (vibrator == null || !hasWaveforms(vibrator.getInfo())) return false;
+        FuxiHaptics profile = new FuxiHaptics(context.getContentResolver(),
+                android.os.UserHandle.myUserId());
+        if (!profile.enabled) return false;
+        vibrator.vibrate(profile.compose(action, profile.get(action), 1f),
+                android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_TOUCH));
+        return true;
     }
 
     public VibrationEffect feedback(int id, VibrationEffect original) {

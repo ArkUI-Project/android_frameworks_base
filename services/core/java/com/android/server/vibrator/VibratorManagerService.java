@@ -660,13 +660,29 @@ public class VibratorManagerService extends IVibratorManagerService.Stub {
     @VisibleForTesting
     static CombinedVibration adaptShortPulse(@Nullable FuxiHaptics profile, String pkg,
             CombinedVibration effect, VibrationAttributes attrs) {
-        boolean ime = attrs.getUsage() == VibrationAttributes.USAGE_IME_FEEDBACK;
+        boolean ime = attrs.getUsage() == VibrationAttributes.USAGE_IME_FEEDBACK
+                || (profile != null && profile.isKeyboard(pkg)
+                        && attrs.getUsage() == VibrationAttributes.USAGE_TOUCH);
         if (profile == null || !profile.enabled
                 || (!ime && attrs.getUsage() != VibrationAttributes.USAGE_TOUCH)
                 || !(effect instanceof CombinedVibration.Mono mono)
                 || !(mono.getEffect() instanceof VibrationEffect.Composed composed)
                 || composed.getRepeatIndex() >= 0 || composed.getSegments().size() != 1
-                || !(composed.getSegments().get(0) instanceof android.os.vibrator.StepSegment step)
+                ) return effect;
+        android.os.vibrator.VibrationEffectSegment segment = composed.getSegments().get(0);
+        if (ime && profile.isKeyboard(pkg)
+                && (segment instanceof android.os.vibrator.PrimitiveSegment primitive
+                        && primitive.getDelay() == 0
+                        && (primitive.getPrimitiveId() == VibrationEffect.Composition.PRIMITIVE_CLICK
+                                || primitive.getPrimitiveId() == VibrationEffect.Composition.PRIMITIVE_TICK)
+                    || segment instanceof android.os.vibrator.PrebakedSegment baked
+                        && (baked.getEffectId() == VibrationEffect.EFFECT_CLICK
+                                || baked.getEffectId() == VibrationEffect.EFFECT_TICK))) {
+            return CombinedVibration.createParallel(profile.shortPulse(pkg,
+                    segment instanceof android.os.vibrator.PrimitiveSegment ps ? ps.getScale() : 1f,
+                    true));
+        }
+        if (!(segment instanceof android.os.vibrator.StepSegment step)
                 || step.getFrequencyHz() != 0f || step.getAmplitude() == 0f
                 || step.getDuration() < 1 || step.getDuration() > 50) {
             return effect;
@@ -701,7 +717,8 @@ public class VibratorManagerService extends IVibratorManagerService.Stub {
                 return null;
             }
         }
-        if (mFuxiWaveformsAvailable) {
+        if (mFuxiWaveformsAvailable
+                && (reason == null || !reason.startsWith("performHapticFeedback"))) {
             effect = adaptShortPulse(fuxiProfile(deviceId), opPkg, effect, attrs);
         }
         // Create Vibration.Stats as close to the received request as possible, for tracking.

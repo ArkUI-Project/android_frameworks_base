@@ -766,6 +766,7 @@ constructor(
                             deviceEntryHapticsInteractor.playSuccessHapticOnDeviceEntry
                                 .sample(sceneInteractor.currentScene)
                                 .collect { currentScene ->
+                                    if (vibratorHelper.playFuxiUnlock(true)) return@collect
                                     if (Flags.msdlFeedback()) {
                                         msdlPlayer.playToken(
                                             MSDLToken.UNLOCK,
@@ -783,6 +784,7 @@ constructor(
                             deviceEntryHapticsInteractor.playErrorHaptic
                                 .sample(sceneInteractor.currentScene)
                                 .collect { currentScene ->
+                                    if (vibratorHelper.playFuxiUnlock(false)) return@collect
                                     if (Flags.msdlFeedback()) {
                                         msdlPlayer.playToken(
                                             MSDLToken.FAILURE,

@@ -299,7 +299,7 @@ final class VibrationSettings {
         if (FuxiHaptics.SUPPORTED) {
             for (String key : new String[] {FuxiHaptics.ENABLED, FuxiHaptics.APPS,
                     FuxiHaptics.STYLE, FuxiHaptics.TOUCH, FuxiHaptics.KEYBOARD,
-                    FuxiHaptics.OVERRIDES}) {
+                    FuxiHaptics.OVERRIDES, Settings.Secure.DEFAULT_INPUT_METHOD}) {
                 registerSettingsObserver(Settings.Secure.getUriFor(key));
             }
         }
