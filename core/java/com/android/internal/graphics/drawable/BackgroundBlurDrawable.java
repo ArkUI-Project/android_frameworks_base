@@ -67,6 +67,9 @@ public final class BackgroundBlurDrawable extends Drawable {
     private float mCornerRadiusBL;
     private float mCornerRadiusBR;
     private float mAlpha = 1;
+    // Vertical limits in the coordinates of the surface.
+    private int mClipTop = Integer.MIN_VALUE;
+    private int mClipBottom = Integer.MAX_VALUE;
 
     // Do not update from UiThread. This holds the latest position for this drawable. It is used
     // by the Aggregator from RenderThread to get the final position of the blur region sent to SF
@@ -177,6 +180,23 @@ public final class BackgroundBlurDrawable extends Drawable {
             invalidateSelf();
             mAggregator.onBlurDrawableUpdated(this);
         }
+    }
+
+    /**
+     * Limits the blurred area vertically, in the coordinates of the surface. The clip of a canvas
+     * does not reach the blur, because it is drawn by the compositor. The limits are applied to the
+     * final position in each frame, so that the area does not have to be drawn again when it moves.
+     *
+     * @return whether the limits changed. They take effect with the next frame.
+     */
+    public boolean setVerticalClip(int top, int bottom) {
+        if (mClipTop == top && mClipBottom == bottom) {
+            return false;
+        }
+        mClipTop = top;
+        mClipBottom = bottom;
+        mAggregator.onBlurDrawableUpdated(this);
+        return true;
     }
 
     @Override
@@ -437,6 +457,8 @@ public final class BackgroundBlurDrawable extends Drawable {
         public final float cornerRadiusBR;
         public final float alpha;
         public final Rect rect;
+        private final int mClipTop;
+        private final int mClipBottom;
 
         BlurRegion(BackgroundBlurDrawable drawable) {
             alpha = drawable.mAlpha;
@@ -446,6 +468,8 @@ public final class BackgroundBlurDrawable extends Drawable {
             cornerRadiusBL = drawable.mCornerRadiusBL;
             cornerRadiusBR = drawable.mCornerRadiusBR;
             rect = drawable.mRect;
+            mClipTop = drawable.mClipTop;
+            mClipBottom = drawable.mClipBottom;
         }
 
         /**
@@ -463,6 +487,19 @@ public final class BackgroundBlurDrawable extends Drawable {
             floatArray[7] = cornerRadiusTR;
             floatArray[8] = cornerRadiusBL;
             floatArray[9] = cornerRadiusBR;
+            if (rect.top < mClipTop || rect.bottom > mClipBottom) {
+                final int top = Math.max(rect.top, mClipTop);
+                final int bottom = Math.max(top, Math.min(rect.bottom, mClipBottom));
+                floatArray[3] = top;
+                floatArray[5] = bottom;
+                if (bottom == top) {
+                    floatArray[1] = 0;
+                }
+                final float maxRadius = (bottom - top) * 0.5f;
+                for (int i = 6; i < floatArray.length; i++) {
+                    floatArray[i] = Math.min(floatArray[i], maxRadius);
+                }
+            }
             return floatArray;
         }
 

@@ -48,6 +48,7 @@ import com.android.internal.util.ContrastColorUtil;
 import com.android.systemui.Dumpable;
 import com.android.systemui.res.R;
 import com.android.systemui.statusbar.notification.shared.NotificationAddXOnHoverToDismiss;
+import com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout;
 import com.android.systemui.util.DrawableDumpKt;
 
 import java.io.PrintWriter;
@@ -105,6 +106,8 @@ public class NotificationBackgroundView extends View implements Dumpable,
     private boolean mPreDrawRegistered;
     private boolean mBlurClippedOut;
     private int mLastBlurAlpha = -1;
+    private final int[] mStackClip = new int[2];
+    private final int[] mStackLocation = new int[2];
     private final Consumer<Boolean> mCrossWindowBlurListener = enabled -> {
         mCrossWindowBlurEnabled = Boolean.TRUE.equals(enabled);
         if (!mCrossWindowBlurEnabled) {
@@ -286,6 +289,28 @@ public class NotificationBackgroundView extends View implements Dumpable,
             mBlurDrawable.setAlpha(alphaInt);
             mLastBlurAlpha = alphaInt;
         }
+        syncBlurClip();
+    }
+
+    /** Cuts the glass where the list cuts this card, for example below the clock of the shade. */
+    private void syncBlurClip() {
+        ViewParent parent = getParent();
+        while (parent != null && !(parent instanceof NotificationStackScrollLayout)) {
+            parent = parent.getParent();
+        }
+        final boolean changed;
+        if (parent instanceof NotificationStackScrollLayout stack
+                && stack.getVerticalContentClip(mStackClip)) {
+            stack.getLocationInSurface(mStackLocation);
+            changed = mBlurDrawable.setVerticalClip(mStackLocation[1] + mStackClip[0],
+                    mStackLocation[1] + mStackClip[1]);
+        } else {
+            changed = mBlurDrawable.setVerticalClip(Integer.MIN_VALUE, Integer.MAX_VALUE);
+        }
+        if (changed) {
+            // The regions of this frame may have been collected already.
+            postInvalidateOnAnimation();
+        }
     }
 
     private void updatePreDrawRegistration() {
@@ -447,6 +472,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
             mBlurDrawable.setAlpha(alphaInt);
             mLastBlurAlpha = alphaInt;
         }
+        syncBlurClip();
         if (!mBlurDrawable.isVisible()) {
             mBlurDrawable.setVisible(true, false);
         }

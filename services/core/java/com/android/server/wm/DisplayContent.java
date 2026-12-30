@@ -319,6 +319,10 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
 
     // The tag for the token to put root tasks on the displays to sleep.
     static final String DISPLAY_OFF_SLEEP_TOKEN_TAG = "Display-off";
+    /** Held from the end of the screen off animation until the keyguard or the display takes over. */
+    static final String GOING_TO_SLEEP_TOKEN_TAG = "Going-to-sleep";
+    /** By then the screen off animation has covered the app: UnlockedScreenOffAnimationController. */
+    private static final long SCREEN_OFF_ANIMATION_COVERED_MILLIS = 600;
 
     final ActivityTaskManagerService mAtmService;
 
@@ -6672,6 +6676,57 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
         return mWmService.mDisplayWindowSettings.getRemoveContentModeLocked(this);
     }
 
+    /**
+     * Activities of this display are paused because the device is going to sleep, while their
+     * windows stay for the screen off animation. With an always-on display the keyguard, and with
+     * it the sleep token, only comes after that animation, more than a second later.
+     */
+    private boolean mPausedForSleep;
+
+    private final Runnable mStopForSleep = () -> {
+        synchronized (mWmService.mGlobalLock) {
+            if (mPausedForSleep && !isSleeping()) {
+                addSleepToken(GOING_TO_SLEEP_TOKEN_TAG);
+            }
+        }
+    };
+
+    boolean isPausedForSleep() {
+        return mPausedForSleep;
+    }
+
+    /** Whether activities are only paused for now and must neither be stopped nor hidden. */
+    boolean isPausedForSleepOnly() {
+        return mPausedForSleep && !isSleeping() && !mAtmService.mShuttingDown;
+    }
+
+    /** Pauses the activities at once when the device is told to sleep. */
+    void startGoingToSleep() {
+        if (mPausedForSleep || isSleeping() || mAtmService.mRunningVoice != null) return;
+        mPausedForSleep = true;
+        forAllRootTasks(task -> {
+            task.goToSleepIfPossible(false /* shuttingDown */);
+        });
+        mWmService.mH.postDelayed(mStopForSleep, (long) (SCREEN_OFF_ANIMATION_COVERED_MILLIS
+                * mWmService.getCurrentAnimatorScale()));
+    }
+
+    /** The device wakes up again, maybe before the keyguard was shown. */
+    void cancelGoingToSleep() {
+        if (!mPausedForSleep) return;
+        clearGoingToSleep();
+        if (hasSleepToken(GOING_TO_SLEEP_TOKEN_TAG)) {
+            removeSleepToken(GOING_TO_SLEEP_TOKEN_TAG);
+        } else if (!isSleeping()) {
+            mRootWindowContainer.resumeFocusedTasksTopActivities();
+        }
+    }
+
+    private void clearGoingToSleep() {
+        mPausedForSleep = false;
+        mWmService.mH.removeCallbacks(mStopForSleep);
+    }
+
     boolean hasSleepToken(String tag) {
         for (int i = mAllSleepTokens.size() - 1; i >= 0; i--) {
             if (tag.equals(mAllSleepTokens.get(i).mTag)) {
@@ -6691,6 +6746,13 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
     void addSleepToken(String tag) {
         if (!addSleepTokenOnly(tag)) return;
         mAtmService.updateSleepIfNeededLocked();
+        if (mPausedForSleep && !GOING_TO_SLEEP_TOKEN_TAG.equals(tag)) {
+            // The keyguard or the display keeps the activities asleep from here on.
+            clearGoingToSleep();
+            if (hasSleepToken(GOING_TO_SLEEP_TOKEN_TAG)) {
+                removeSleepToken(GOING_TO_SLEEP_TOKEN_TAG);
+            }
+        }
     }
 
     void removeSleepToken(String tag) {

@@ -2176,7 +2176,8 @@ class TaskFragment extends WindowContainer<WindowContainer> {
                     // We can't clobber it, because the stop confirmation will not be handled.
                     // We don't need to schedule another stop, we only need to let it happen.
                     prev.setState(STOPPING, "completePausedLocked");
-                } else if (!prev.isVisibleRequested() || shouldSleepOrShutDownActivities()) {
+                } else if (!prev.isVisibleRequested() || (shouldSleepOrShutDownActivities()
+                        && !(mDisplayContent != null && mDisplayContent.isPausedForSleepOnly()))) {
                     // If we were visible then resumeTopActivities will release resources before
                     // stopping.
                     prev.addToStopping(true /* scheduleIdle */, false /* idleDelayed */,
@@ -2388,6 +2389,9 @@ class TaskFragment extends WindowContainer<WindowContainer> {
         final DisplayContent dc = mDisplayContent;
         if (dc == null) {
             return mAtmService.isSleepingLocked();
+        }
+        if (dc.isPausedForSleep()) {
+            return true;
         }
         if (!dc.isSleeping()) {
             return false;

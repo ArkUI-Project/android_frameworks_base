@@ -858,6 +858,20 @@ public class DisplayPolicy {
         }
     }
 
+    /** The device was told to sleep: apps pause now, not when the screen off animation is over. */
+    public void startedGoingToSleep() {
+        synchronized (mLock) {
+            mDisplayContent.startGoingToSleep();
+        }
+    }
+
+    /** The device wakes up: an app that was only paused for the way to sleep may continue. */
+    public void startedWakingUp() {
+        synchronized (mLock) {
+            mDisplayContent.cancelGoingToSleep();
+        }
+    }
+
     public boolean isAwake() {
         return mAwake;
     }
