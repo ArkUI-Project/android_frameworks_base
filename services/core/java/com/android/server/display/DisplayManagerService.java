@@ -508,6 +508,13 @@ public final class DisplayManagerService extends SystemService {
     /** The app of the rear display has chosen its state. The policy waits until it is given back. */
     @GuardedBy("mSyncRoot")
     private boolean mRearDisplayRequested;
+    @GuardedBy("mSyncRoot")
+    private int mRearDisplayState = Display.STATE_UNKNOWN;
+
+    /** What the window on the rear display asks for. NaN if it leaves that to the policy. */
+    @GuardedBy("mSyncRoot")
+    private float mRearDisplayBrightness = PowerManager.BRIGHTNESS_INVALID_FLOAT;
+    private static final float REAR_DISPLAY_DOZE_BRIGHTNESS = 0.01f;
 
     // The top inset of the default display.
     // This gets persisted so that the boot animation knows how to transition from the display's
@@ -4113,6 +4120,7 @@ public final class DisplayManagerService extends SystemService {
             final boolean rear = isRearDisplayLocked(display);
             if (rear) {
                 mRearDisplayRequested = requestedState != Display.STATE_UNKNOWN;
+                mRearDisplayState = requestedState;
             }
             if (state == Display.STATE_UNKNOWN) {
                 state = mDisplayStates.get(displayId);
@@ -4127,6 +4135,17 @@ public final class DisplayManagerService extends SystemService {
             var sdrBrightnessState = brightnessPair.sdrBrightness;
             if (state == Display.STATE_OFF) {
                 brightnessState = PowerManager.BRIGHTNESS_OFF_FLOAT;
+            } else if (rear) {
+                // The value of the policy follows the main display: on, about to go off or dozing.
+                brightnessState = mRearDisplayBrightness;
+                if (Float.isNaN(brightnessState)) {
+                    final var controller = mDisplayPowerControllers.get(displayId);
+                    final float setting = controller == null
+                            ? Float.NaN : controller.getScreenBrightnessSetting();
+                    brightnessState = Display.isDozeState(state) ? REAR_DISPLAY_DOZE_BRIGHTNESS
+                            : setting > PowerManager.BRIGHTNESS_MIN ? setting : 0.04f;
+                }
+                sdrBrightnessState = brightnessState;
             } else if (!(brightnessState >= PowerManager.BRIGHTNESS_MIN)) {
                 // Lit on its own while the device sleeps: the policy has no brightness for it.
                 final var controller = mDisplayPowerControllers.get(displayId);
@@ -5964,16 +5983,36 @@ public final class DisplayManagerService extends SystemService {
         public void setScreenBrightnessOverrideFromWindowManager(
                 SparseArray<DisplayBrightnessOverrideRequest> brightnessOverrides) {
             SparseArray<DisplayPowerController> dpcs = new SparseArray<>();
+            int rearDisplayId = Display.INVALID_DISPLAY;
+            int rearDisplayState = Display.STATE_UNKNOWN;
             synchronized (mSyncRoot) {
                 for (int i = 0; i < mDisplayPowerControllers.size(); i++) {
-                    dpcs.put(mDisplayPowerControllers.keyAt(i),
-                            mDisplayPowerControllers.valueAt(i));
+                    final int displayId = mDisplayPowerControllers.keyAt(i);
+                    dpcs.put(displayId, mDisplayPowerControllers.valueAt(i));
+                    final LogicalDisplay display =
+                            mLogicalDisplayMapper.getDisplayLocked(displayId);
+                    if (display == null || !isRearDisplayLocked(display)) {
+                        continue;
+                    }
+                    final DisplayBrightnessOverrideRequest request =
+                            brightnessOverrides.get(displayId);
+                    final float brightness = request == null
+                            ? PowerManager.BRIGHTNESS_INVALID_FLOAT : request.brightness;
+                    if (Float.compare(brightness, mRearDisplayBrightness) != 0) {
+                        mRearDisplayBrightness = brightness;
+                        rearDisplayId = displayId;
+                        rearDisplayState = mRearDisplayState;
+                    }
                 }
             }
             for (int i = 0; i < dpcs.size(); ++i) {
                 final int displayId = dpcs.keyAt(i);
                 final DisplayPowerController dpc = dpcs.valueAt(i);
                 dpc.setBrightnessOverrideRequest(brightnessOverrides.get(displayId));
+            }
+            if (rearDisplayState == Display.STATE_ON || rearDisplayState == Display.STATE_DOZE) {
+                // The policy does not reach the panel now.
+                requestDisplayPower(rearDisplayId, rearDisplayState);
             }
         }
 

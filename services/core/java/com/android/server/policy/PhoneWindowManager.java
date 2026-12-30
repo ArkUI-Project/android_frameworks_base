@@ -5583,6 +5583,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             case KeyEvent.KEYCODE_WAKEUP: {
                 if (wakeRearDisplayOnly(event, down)) {
                     result &= ~ACTION_PASS_TO_USER;
+                    isWakeKey = false; // the rear display is lit on its own
                     break;
                 }
                 notifyKeyGestureCompletedOnActionUp(event,
@@ -5981,7 +5982,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         return 0;
     }
 
-    /** A double tap on a rear display is for its own page, the device keeps sleeping. */
+    /** A double tap on a rear display is for its own page, the device keeps its state. */
     private boolean wakeRearDisplayOnly(KeyEvent event, boolean down) {
         final int displayId = event.getDisplayId();
         if (displayId == DEFAULT_DISPLAY || displayId == INVALID_DISPLAY) {
