@@ -42,6 +42,24 @@ public class FuxiHapticsTest {
         assertThat(restored.mapApp(pkg, null)).isEqualTo(tuned.settingsData());
     }
 
+    @Test
+    public void backTick_matchesSystemAndSurvivesImport() throws Exception {
+        int key = HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE;
+        VibrationEffect tick = VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK);
+        assertThat(PROFILE.feedback(key, tick)).isEqualTo(tick);
+        FuxiHaptics restored = FuxiHaptics.importProfile(PROFILE.exportProfile());
+        assertThat(restored.feedback(key, tick)).isEqualTo(tick);
+        assertThat(restored.feedback(key, null)).isNull();
+        for (int i = 9; i <= 11; i++) {
+            FuxiHaptics.Action action = FuxiHaptics.Action.TOGGLE_ON;
+            FuxiHaptics.Pattern p = new FuxiHaptics.Pattern(i, 100, 1, 36, 0);
+            FuxiHaptics saved = new FuxiHaptics(true, true, 0, 80, 55,
+                    PROFILE.withChange(action, p));
+            assertThat(saved.feedback(HapticFeedbackConstants.TOGGLE_ON, tick))
+                    .isEqualTo(PROFILE.compose(action, p, 1f));
+        }
+    }
+
     private static CombinedVibration tap(int ms) {
         return CombinedVibration.createParallel(VibrationEffect.createOneShot(ms, 255));
     }

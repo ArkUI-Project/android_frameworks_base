@@ -114,7 +114,7 @@ public final class FuxiHaptics {
         BILI("tv.danmaku.bili", 6, 84),
         READER("com.dragon.read", 8, 61);
 
-        final int constant;
+        public final int constant;
         public final String pkg;
         final int wave;
         final int strength;
@@ -173,7 +173,8 @@ public final class FuxiHaptics {
                     points[i] = Math.max(1, Math.min(i % 2 == 0 ? 80 : 100, points[i]));
                 }
             }
-            this.wave = Math.max(1, Math.min(8, wave));
+            this.wave = wave >= 9 && wave <= 11 && durationMs == 0
+                    ? wave : Math.max(1, Math.min(8, wave));
             this.strength = Math.max(5, Math.min(100, strength));
             this.count = Math.max(1, Math.min(4, count));
             this.gap = Math.max(10, Math.min(100, gap));
@@ -185,10 +186,12 @@ public final class FuxiHaptics {
         }
 
         public int pulseMs() {
+            if (wave >= 9) return -1;
             return durationMs == 0 ? DURATIONS[wave] : durationMs;
         }
 
         public int totalMs() {
+            if (wave >= 9) return -1;
             int total = delayMs + (count - 1) * gap;
             for (int i = 0; i < count; i++) total += custom() ? time(i) : pulseMs();
             return total;
@@ -275,7 +278,9 @@ public final class FuxiHaptics {
 
     public Pattern defaultPattern(Action action) {
         int wave = action.wave;
-        if (style == 1) wave = wave == 2 || wave == 4 ? 1 : 7;
+        if (action == Action.GESTURE_THRESHOLD_ACTIVATE && style == 0) wave = 9;
+        if (style == 1) wave = wave == 2 || wave == 4 ? 10 : 9;
+        if (wave >= 9) return new Pattern(wave, 100, 1, 36, 0);
         if (style == 2) wave = wave == 7 || wave == 8 ? 1 : 2;
         boolean doubleTap = action == Action.REJECT || action == Action.BIOMETRIC_REJECT;
         return new Pattern(wave, action.strength, doubleTap ? 2 : 1, 36, 24);
@@ -386,6 +391,11 @@ public final class FuxiHaptics {
     public VibrationEffect compose(Action action, Pattern p, float gain) {
         float scale = (action.keyboard() ? keyboard : touch) * p.strength / 10000f
                 * Math.min(1f, Math.max(0f, gain));
+        if (p.wave >= 9) {
+            int effect = p.wave == 9 ? VibrationEffect.EFFECT_TICK
+                    : p.wave == 10 ? VibrationEffect.EFFECT_CLICK : VibrationEffect.EFFECT_DOUBLE_CLICK;
+            return VibrationEffect.createPredefined(effect);
+        }
         if (p.durationMs > 0) return timedPulse(p, scale);
         VibrationEffect.Composition result = VibrationEffect.startComposition();
         for (int i = 0; i < p.count; i++) {
