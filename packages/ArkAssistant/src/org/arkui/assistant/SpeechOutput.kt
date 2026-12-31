@@ -172,7 +172,8 @@ internal class SpeechOutput(private val context: Context) {
         for (chunk in chunks.drop(2)) {
             val last = merged.last()
             if (last.length + 1 + chunk.length <= 140) {
-                merged[merged.lastIndex] = "$last $chunk"
+                // The line break lets the engine recognize list and heading marks.
+                merged[merged.lastIndex] = "$last\n$chunk"
             } else {
                 merged.add(chunk)
             }
