@@ -171,6 +171,9 @@ constructor(
         private const val STATUS_ROW_GAP_DP = 10f
         private const val STATUS_ROW_EDGE_DP = 1f
 
+        /** Room below the row of the status bar for the second carrier. */
+        const val STATUS_ROW_EXTRA_DP = 8f
+
         @VisibleForTesting internal val DEFAULT_CLOCK_INTENT = Intent(AlarmClock.ACTION_SHOW_ALARMS)
 
         private fun Int.stateToString() =
@@ -691,7 +694,7 @@ constructor(
         mShadeCarrierGroup.translationX = 0f
         val sourceIcons = statusIconsAnchor ?: sourceSystemIconsAnchor()
         val carrierPosition = layoutPositionOnScreen(mShadeCarrierGroup)
-        val targetCarrierCenterY = carrierPosition.y + mShadeCarrierGroup.height / 2f
+        val targetCarrierCenterY = carrierPosition.y + mShadeCarrierGroup.firstRowCenterY
         mShadeCarrierGroup.translationY =
             (sourceIcons.centerY - targetCarrierCenterY) * (1f - progress)
         // The row of the header is the row of the status bar: the icons just stay where they are.
@@ -1288,11 +1291,17 @@ constructor(
     private val hasStatusRow: Boolean
         get() = separatedShadeEnabled && !largeScreenActive
 
-    private fun statusRowHeight(): Int = standaloneTopInset()
+    /** The row of the status bar and the room for the second carrier below it. */
+    private fun statusRowHeight(): Int = standaloneTopInset() + statusRowExtra()
+
+    private fun statusRowExtra(): Int =
+        (STATUS_ROW_EXTRA_DP * resources.displayMetrics.density).toInt()
 
     /**
      * Puts the carriers to the left of the camera and the system icons to its right, in the row of
-     * the status bar. Everything else starts below that row.
+     * the status bar. The first carrier is as high as the icons, a second one is below it and not
+     * above, where it would get close to the edge and the round corner of the screen. Everything
+     * else starts below that row.
      */
     private fun updateStatusRowConstraints(view: MotionLayout) {
         if (!hasStatusRow || view.width == 0) return
@@ -1308,6 +1317,8 @@ constructor(
         // The icons of the status bar are centred in what is below this inset.
         val top = statusBarContentInsetsProvider
             ?.getStatusBarContentInsetsForCurrentRotation()?.top ?: 0
+        val extra = statusRowExtra()
+        mShadeCarrierGroup.setFirstRowHeight(standaloneTopInset() - top)
         for (state in intArrayOf(NOTIFICATION_HEADER_CONSTRAINT, QS_HEADER_CONSTRAINT)) {
             view.updateConstraints(state) {
                 create(STATUS_ROW, ConstraintSet.HORIZONTAL_GUIDELINE)
@@ -1332,6 +1343,7 @@ constructor(
                         constrainHeight(id, ConstraintSet.MATCH_CONSTRAINT)
                         setHorizontalBias(id, 0f)
                     } else {
+                        connect(id, ConstraintSet.BOTTOM, STATUS_ROW, ConstraintSet.TOP, extra)
                         connect(id, ConstraintSet.START, R.id.center_right, ConstraintSet.END)
                         connect(id, ConstraintSet.END, R.id.end_guide, ConstraintSet.END)
                         setHorizontalBias(id, 1f)

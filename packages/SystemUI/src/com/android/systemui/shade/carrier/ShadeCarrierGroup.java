@@ -32,7 +32,12 @@ import com.android.systemui.res.R;
  */
 public class ShadeCarrierGroup extends LinearLayout {
 
+    /** How much closer two carriers are than the height of their lines. */
+    private static final float LINE_OVERLAP_DP = 2.5f;
+
     private boolean mStacked;
+    private int mFirstRowHeight;
+    private int mLineOverlap;
 
     public ShadeCarrierGroup(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -74,18 +79,23 @@ public class ShadeCarrierGroup extends LinearLayout {
      * Shows one line per SIM, one below the other, for the narrow space next to the camera.
      */
     public void setStacked(boolean stacked) {
+        final int overlap = stacked ? Math.round(
+                LINE_OVERLAP_DP * getResources().getDisplayMetrics().density) : 0;
         final int orientation = stacked ? VERTICAL : HORIZONTAL;
-        if (mStacked == stacked && getOrientation() == orientation) {
+        if (mStacked == stacked && getOrientation() == orientation && mLineOverlap == overlap) {
             return;
         }
         mStacked = stacked;
+        mLineOverlap = overlap;
         setOrientation(orientation);
         setGravity(Gravity.CENTER_VERTICAL | (stacked ? Gravity.START : Gravity.END));
+        setClipChildren(!stacked);
         for (ShadeCarrier carrier : new ShadeCarrier[] {
                 getCarrier1View(), getCarrier2View(), getCarrier3View()}) {
             final LayoutParams lp = (LayoutParams) carrier.getLayoutParams();
             lp.height = stacked ? LayoutParams.WRAP_CONTENT : LayoutParams.MATCH_PARENT;
             lp.weight = stacked ? 0 : 1;
+            lp.topMargin = carrier == getCarrier1View() ? 0 : -overlap;
             carrier.setLayoutParams(lp);
             carrier.setStacked(stacked);
         }
@@ -94,6 +104,44 @@ public class ShadeCarrierGroup extends LinearLayout {
             lp.height = stacked ? 0 : LayoutParams.MATCH_PARENT;
             lp.weight = stacked || divider == getCarrierDivider1() ? 0 : 1;
             divider.setLayoutParams(lp);
+        }
+    }
+
+    /**
+     * Sets the height of the row at the top that the first of the stacked lines is centred in, next
+     * to the icons of the status bar. The other lines follow below it.
+     */
+    public void setFirstRowHeight(int height) {
+        if (mFirstRowHeight == height) {
+            return;
+        }
+        mFirstRowHeight = height;
+        requestLayout();
+    }
+
+    /** The middle of the line that belongs next to the icons of the status bar. */
+    public float getFirstRowCenterY() {
+        return (mStacked && mFirstRowHeight > 0 ? mFirstRowHeight : getHeight()) / 2f;
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        super.onLayout(changed, l, t, r, b);
+        if (!mStacked || mFirstRowHeight <= 0) {
+            return;
+        }
+        int offset = 0;
+        boolean found = false;
+        for (int i = 0; i < getChildCount(); i++) {
+            final View child = getChildAt(i);
+            if (child.getVisibility() == GONE || child.getHeight() == 0) {
+                continue;
+            }
+            if (!found) {
+                offset = (mFirstRowHeight - child.getHeight()) / 2 - child.getTop();
+                found = true;
+            }
+            child.offsetTopAndBottom(offset);
         }
     }
 

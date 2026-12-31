@@ -556,7 +556,8 @@ public class KeyguardStatusBarView extends RelativeLayout {
     }
 
     private void updateClipping() {
-        mClipRect.set(0, mTopClipping, getWidth(), getHeight());
+        // Only the top gets clipped: two carriers reach a bit below this view, see CarrierText.
+        mClipRect.set(0, mTopClipping, getWidth(), 2 * getHeight());
         setClipBounds(mClipRect);
     }
 

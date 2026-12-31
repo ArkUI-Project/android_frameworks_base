@@ -35,6 +35,11 @@ public class CarrierText extends TextView {
     /** The size of the carriers in the shade. Not in sp: two lines have to fit the status bar. */
     private static final float LINES_TEXT_SIZE_DP = 13f;
     private static final int MAX_LINES = 2;
+    /**
+     * Moves two lines down until the first of them is as high as the icons on the other side. With
+     * both of them centred the first one is close to the edge and the round corner of the screen.
+     */
+    private static final float LINES_SHIFT_DP = 7.5f;
 
     private final boolean mAllCaps;
     private boolean mShowsLines;
@@ -80,14 +85,21 @@ public class CarrierText extends TextView {
             setMaxLines(MAX_LINES);
             // Names that are too long get shortened, they don't move into the line of the other.
             setHorizontallyScrolling(true);
-            super.setTextSize(TypedValue.COMPLEX_UNIT_DIP, LINES_TEXT_SIZE_DP);
+            applyLinesPlacement();
         } else {
+            setTranslationY(0f);
             setSingleLine(true);
             super.setTextSize(TypedValue.COMPLEX_UNIT_PX, mOneLineTextSize);
         }
         setTransformationMethod(
                 new CarrierTextTransformationMethod(mContext, mAllCaps, mShowsLines));
         updateEllipsize();
+    }
+
+    private void applyLinesPlacement() {
+        super.setTextSize(TypedValue.COMPLEX_UNIT_DIP, LINES_TEXT_SIZE_DP);
+        setTranslationY(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, LINES_SHIFT_DP,
+                getResources().getDisplayMetrics()));
     }
 
     @Override
@@ -105,7 +117,7 @@ public class CarrierText extends TextView {
         super.setTextAppearance(context, resId);
         if (mShowsLines) {
             mOneLineTextSize = getTextSize();
-            super.setTextSize(TypedValue.COMPLEX_UNIT_DIP, LINES_TEXT_SIZE_DP);
+            applyLinesPlacement();
         }
     }
 

@@ -163,6 +163,7 @@ import com.android.systemui.qs.ui.composable.QuickSettingsShade.systemGestureExc
 import com.android.systemui.qs.ui.composable.QuickSettingsTheme
 import com.android.systemui.res.R
 import com.android.systemui.shade.ShadeDisplayAware
+import com.android.systemui.shade.ShadeHeaderController
 import com.android.systemui.shade.shared.flag.ShadeWindowGoesAround
 import com.android.systemui.statusbar.policy.ConfigurationController
 import com.android.systemui.statusbar.policy.ConfigurationController.ConfigurationListener
@@ -869,6 +870,7 @@ constructor(
                         with(LocalDensity.current) { 32.sp.toDp() } +
                         16.dp
                 maxOf(dimensionResource(R.dimen.ark_dual_notification_header_height), textRows) +
+                    ShadeHeaderController.STATUS_ROW_EXTRA_DP.dp +
                     8.dp
             } else {
                 dimensionResource(R.dimen.qs_panel_padding_top)
