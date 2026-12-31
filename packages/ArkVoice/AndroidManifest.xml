@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application android:label="ArkVoice" android:allowBackup="false" android:supportsRtl="true">
         <activity android:name=".ArkVoiceSettingsActivity" android:exported="true"
+            android:enabled="@bool/config_tts_available"
             android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.speech.tts.engine.CHECK_TTS_DATA" />
@@ -17,7 +18,8 @@
                 <action android:name="android.speech.RecognitionService" />
             </intent-filter>
         </service>
-        <service android:name=".ArkTextToSpeechService" android:process=":tts" android:exported="true">
+        <service android:name=".ArkTextToSpeechService" android:process=":tts" android:exported="true"
+            android:enabled="@bool/config_tts_available">
             <intent-filter>
                 <action android:name="android.intent.action.TTS_SERVICE" />
                 <category android:name="android.intent.category.DEFAULT" />

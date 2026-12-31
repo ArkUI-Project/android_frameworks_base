@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 The ArkUI Project; SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- Whether the synthesis model is part of this build. -->
+    <bool name="config_tts_available">false</bool>
+</resources>

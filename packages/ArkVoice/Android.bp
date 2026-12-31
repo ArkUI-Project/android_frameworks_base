@@ -17,9 +17,18 @@ android_app {
     required: [
         "arkvoice-default-permissions",
         "ArkVoiceSttModels",
-        "ArkVoiceTtsModels",
-        "ArkVoicePhonemizerData",
-    ],
+    ] + select(soong_config_variable("arkvoice", "tts"), {
+        "false": [],
+        default: [
+            "ArkVoiceTtsModels",
+            "ArkVoicePhonemizerData",
+        ],
+    }),
+    // Without the synthesis model the reading service stays disabled.
+    resource_dirs: select(soong_config_variable("arkvoice", "tts"), {
+        "false": ["res-stt-only"],
+        default: ["res"],
+    }),
     optimize: { enabled: false },
 }
 
