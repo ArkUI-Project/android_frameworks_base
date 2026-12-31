@@ -22,7 +22,10 @@ import android.widget.TextView;
 
 import com.android.internal.R;
 
-/** The expressive dictation dock occupies the IME caption inset, not another overlay window. */
+/**
+ * The expressive dictation dock occupies the IME caption inset, not another overlay window. The
+ * handle of the gesture navigation is not part of it: the system draws that above the IME.
+ */
 final class ImeVoiceInputView extends FrameLayout {
     private final FrameLayout mCapsule;
     private final Waveform mWaveform;
@@ -30,7 +33,6 @@ final class ImeVoiceInputView extends FrameLayout {
     private final ImageView mFinish;
     private final ImageButton mDismiss;
     private final ImageButton mSwitcher;
-    private final View mHandle;
     private final Runnable mOnVoice;
     private final Runnable mOnCancel;
     private final Runnable mOnHide;
@@ -85,11 +87,6 @@ final class ImeVoiceInputView extends FrameLayout {
             if (mActive) mOnCancel.run(); else mOnHide.run();
         });
         addView(mDismiss, new LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END));
-        mHandle = new View(context);
-        mHandle.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LayoutParams handleParams = new LayoutParams(dp(44), dp(4), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        handleParams.bottomMargin = dp(7);
-        addView(mHandle, handleParams);
         updateColors();
         applyExpansion();
     }
@@ -197,7 +194,6 @@ final class ImeVoiceInputView extends FrameLayout {
                     shape(0xffffffff, 24)));
         }
         mDismiss.setRotation(mActive ? 0f : isLayoutRtl() ? 90f : -90f);
-        mHandle.setBackground(shape(mForeground, 2));
         updateCapsuleBackground();
         mWaveform.invalidate();
     }
