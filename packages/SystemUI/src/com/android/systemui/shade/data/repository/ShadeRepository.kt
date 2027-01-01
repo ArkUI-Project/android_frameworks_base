@@ -116,6 +116,11 @@ interface ShadeRepository {
     /** True when QS is taking up the entire screen, i.e. fully expanded on a non-unfolded phone. */
     @Deprecated("Use ShadeInteractor instead") val legacyQsFullscreen: StateFlow<Boolean>
 
+    /** Whether the legacy separated header owns the status bar in ordinary SHADE state. */
+    val legacySeparatedShadeEnabled: StateFlow<Boolean>
+
+    fun setLegacySeparatedShadeEnabled(enabled: Boolean)
+
     /** NPVC.mClosing as a flow. */
     @Deprecated("Use ShadeAnimationInteractor instead") val legacyIsClosing: StateFlow<Boolean>
 
@@ -250,6 +255,14 @@ constructor(@Background val backgroundScope: CoroutineScope, dumpManager: DumpMa
     private val _legacyQsFullscreen = MutableStateFlow(false)
     @Deprecated("Use ShadeInteractor instead")
     override val legacyQsFullscreen: StateFlow<Boolean> = _legacyQsFullscreen.asStateFlow()
+
+    private val _legacySeparatedShadeEnabled = MutableStateFlow(false)
+    override val legacySeparatedShadeEnabled: StateFlow<Boolean> =
+        _legacySeparatedShadeEnabled.asStateFlow()
+
+    override fun setLegacySeparatedShadeEnabled(enabled: Boolean) {
+        _legacySeparatedShadeEnabled.value = enabled
+    }
 
     override fun setShadeOverlayBounds(bounds: Rect?) {
         if (shadeOverlayBounds == bounds) {

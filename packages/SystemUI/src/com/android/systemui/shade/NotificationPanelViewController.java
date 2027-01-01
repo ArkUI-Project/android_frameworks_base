@@ -151,6 +151,7 @@ import com.android.systemui.shade.data.repository.FlingInfo;
 import com.android.systemui.shade.data.repository.ShadeDisplaysRepository;
 import com.android.systemui.shade.data.repository.ShadeRepository;
 import com.android.systemui.shade.domain.interactor.ShadeAnimationInteractor;
+import com.android.systemui.shared.animation.DampedSpringInterpolator;
 import com.android.systemui.shared.system.QuickStepContract;
 import com.android.systemui.statusbar.CommandQueue;
 import com.android.systemui.statusbar.GestureRecorder;
@@ -1107,6 +1108,15 @@ public final class NotificationPanelViewController implements
                 mStatusBarStateController.getInterpolatedDozeAmount());
     }
 
+    /** Refresh cached shade layout policy after changing the user-selected panel style. */
+    void onShadePanelsStyleChanged() {
+        Configuration configuration = mResources.getConfiguration();
+        mConfigurationController.onConfigurationChanged(configuration);
+        mView.getRootView().dispatchConfigurationChanged(configuration);
+        reInflateViews();
+        mCommandQueue.recomputeDisableFlags(mDisplayId, false);
+    }
+
     /** Sets a listener to be notified when the shade starts opening or finishes closing. */
     public void setOpenCloseListener(OpenCloseListener openCloseListener) {
         SceneContainerFlag.assertInLegacyMode();
@@ -1390,6 +1400,11 @@ public final class NotificationPanelViewController implements
 
     @Override
     public void expandToNotifications() {
+        if (mQsController.isDualShadeEnabled()) {
+            mQsController.closeQs();
+            expand(true /* animate */);
+            return;
+        }
         if (mSplitShadeEnabled && (isShadeFullyExpanded() || isExpandingOrCollapsing())) {
             return;
         }
@@ -1489,6 +1504,21 @@ public final class NotificationPanelViewController implements
                     resetBackTransformation();
                 }
             });
+        }
+        if (mBarState == SHADE && mFixedDuration == NO_FIXED_DURATION) {
+            final boolean controlCenter = mQsController.isDualControlCenterShowing();
+            final long duration = expand ? (controlCenter ? 420L : 460L)
+                    : Math.round((controlCenter ? 300f : 380f)
+                            / Math.max(.1f, collapseSpeedUpFactor));
+            final float distance = target - mExpandedHeight;
+            animator.setDuration(duration);
+            if (mQsController.isDualShadeEnabled()) {
+                animator.setInterpolator(mQsController.createShadeSpring(
+                        vel, distance, duration, /* resize= */ false));
+            } else {
+                animator.setInterpolator(new DampedSpringInterpolator(
+                        vel, distance, duration));
+            }
         }
         animator.addListener(new AnimatorListenerAdapter() {
             private boolean mCancelled;
@@ -2409,6 +2439,10 @@ public final class NotificationPanelViewController implements
 
     public boolean shouldHideStatusBarIconsWhenExpanded() {
         if (isLaunchingActivity()) {
+            return false;
+        }
+        if (mQsController.isDualShadeEnabled() && mBarState == SHADE) {
+            // The separated header owns the visual handoff from the collapsed status bar.
             return false;
         }
         return !mShowIconsWhenExpanded;
@@ -4075,7 +4109,8 @@ public final class NotificationPanelViewController implements
                 return false;
             }
             if (!mHeadsUpTouchHelper.isTrackingHeadsUp() && mQsController.handleTouch(
-                    event, isFullyCollapsed(), isShadeOrQsHeightAnimationRunning())) {
+                    event, isFullyCollapsed(), isShadeOrQsHeightAnimationRunning(),
+                    mLastEventSynthesizedDown)) {
                 if (event.getActionMasked() != MotionEvent.ACTION_MOVE) {
                     mShadeLog.logMotionEvent(event, "onTouch: handleQsTouch handled event");
                 }

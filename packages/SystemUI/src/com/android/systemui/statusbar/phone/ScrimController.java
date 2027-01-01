@@ -145,6 +145,9 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
      */
     public static final int OPAQUE = 2;
     private boolean mClipsQsScrim;
+    private boolean mNotificationsScrimHidden;
+    /** Notifications and control center are pages of their own, with the same background. */
+    private boolean mSeparatedShade;
 
     /**
      * Whether an activity is launching over the lockscreen. During the launch animation, we want to
@@ -456,6 +459,9 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
     public void attachViews(ScrimView behindScrim, ScrimView notificationsScrim,
                             ScrimView scrimInFront) {
         mNotificationsScrim = notificationsScrim;
+        if (mNotificationsScrimHidden) {
+            mNotificationsScrim.setVisibility(View.INVISIBLE);
+        }
         mScrimBehind = behindScrim;
         mScrimInFront = scrimInFront;
         updateThemeColors();
@@ -892,6 +898,15 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
     }
 
 
+    /** Hide the notification backdrop while the separate control center owns the shade. */
+    public void setNotificationsScrimHidden(boolean hidden) {
+        if (mNotificationsScrimHidden == hidden) return;
+        mNotificationsScrimHidden = hidden;
+        if (mNotificationsScrim != null) {
+            mNotificationsScrim.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+        }
+    }
+
     /**
      * Set bounds for notifications background, all coordinates are absolute
      */
@@ -908,7 +923,7 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
         }
 
         // Only clip if the notif scrim is visible
-        if (mNotificationsAlpha > 0f) {
+        if (!mNotificationsScrimHidden && mNotificationsAlpha > 0f) {
             mKeyguardInteractor.setTopClippingBounds((int) top);
         } else {
             mKeyguardInteractor.setTopClippingBounds(null);
@@ -989,6 +1004,16 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
             mState.prepare(mState);
             applyAndDispatchState();
         }
+    }
+
+    /**
+     * The notification page of a separated shade shows its cards directly on the shade, like the
+     * control center does with its tiles.
+     */
+    public void setSeparatedShade(boolean separated) {
+        if (mSeparatedShade == separated) return;
+        mSeparatedShade = separated;
+        if (mState != ScrimState.UNINITIALIZED) applyAndDispatchState();
     }
 
     @VisibleForTesting
@@ -1088,6 +1113,7 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
                 }
                 mBehindTint = mState.getBehindTint();
                 mInFrontAlpha = 0;
+                if (mSeparatedShade) mNotificationsAlpha = 0;
             }
 
             if ((mState == ScrimState.DREAMING || mState == ScrimState.GLANCEABLE_HUB_OVER_DREAM)

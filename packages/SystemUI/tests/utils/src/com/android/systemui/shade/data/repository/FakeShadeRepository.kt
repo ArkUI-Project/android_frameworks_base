@@ -118,6 +118,13 @@ class FakeShadeRepository @Inject constructor() : ShadeRepository {
 
     private val _legacyQsFullscreen = MutableStateFlow(false)
 
+    private val _legacySeparatedShadeEnabled = MutableStateFlow(false)
+    override val legacySeparatedShadeEnabled = _legacySeparatedShadeEnabled.asStateFlow()
+
+    override fun setLegacySeparatedShadeEnabled(enabled: Boolean) {
+        _legacySeparatedShadeEnabled.value = enabled
+    }
+
     @Deprecated("Use ShadeInteractor instead") override val legacyQsFullscreen = _legacyQsFullscreen
 
     @Deprecated("Use ShadeInteractor instead")

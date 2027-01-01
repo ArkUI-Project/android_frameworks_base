@@ -976,6 +976,10 @@ public class NotificationStackScrollLayout
         mAmbientState.reload(context);
         mPaddingBetweenElements = Math.max(1,
                 res.getDimensionPixelSize(R.dimen.notification_divider_height));
+        if (mDualNotificationLayout) {
+            mPaddingBetweenElements = res.getDimensionPixelSize(R.dimen.ark_dual_notification_gap);
+        }
+        mStackScrollAlgorithm.setPaddingBetweenElements(mPaddingBetweenElements);
         mMinimumSpacingBetweenChildren = Math.max(1,
                 res.getDimensionPixelSize(R.dimen.notification_minimum_spacing_between_children));
         mMinTopOverScrollToEscape = res.getDimensionPixelSize(
@@ -2556,6 +2560,10 @@ public class NotificationStackScrollLayout
     }
 
     private void setMaxOverScrollFromCurrentVelocity() {
+        if (mDualShadeEnabled) {
+            mMaxOverScroll = 0f;
+            return;
+        }
         float currVelocity = mScroller.getCurrVelocity();
         if (currVelocity >= mMinimumVelocity) {
             mMaxOverScroll = Math.abs(currVelocity) / 1000 * mOverflingDistance;
@@ -2576,6 +2584,7 @@ public class NotificationStackScrollLayout
      * @param maxOverScrollY The current (unsigned) limit on number of pixels to overscroll by.
      */
     private void customOverScrollBy(int deltaY, int scrollY, int scrollRangeY, int maxOverScrollY) {
+        if (mDualShadeEnabled) maxOverScrollY = 0;
         int newScrollY = scrollY + deltaY;
         final int top = -maxOverScrollY;
         final int bottom = maxOverScrollY + scrollRangeY;
@@ -2653,6 +2662,10 @@ public class NotificationStackScrollLayout
     private void setOverScrollAmountInternal(float amount, boolean onTop, boolean animate,
                                              boolean isRubberbanded) {
         SceneContainerFlag.assertInLegacyMode();
+        if (mDualShadeEnabled) {
+            amount = 0f;
+            animate = false;
+        }
         amount = Math.max(0, amount);
         if (animate) {
             mStateAnimator.animateOverScrollToAmount(amount, onTop, isRubberbanded);
@@ -2735,6 +2748,11 @@ public class NotificationStackScrollLayout
      */
     private void springBack() {
         int scrollRange = getScrollRange();
+        if (mDualShadeEnabled) {
+            setOwnScrollY(MathUtils.constrain(getOwnScrollY(), 0, scrollRange));
+            mScroller.forceFinished(true);
+            return;
+        }
         boolean overScrolledTop = getOwnScrollY() <= 0;
         boolean overScrolledBottom = getOwnScrollY() >= scrollRange;
         if (overScrolledTop || overScrolledBottom) {
@@ -3059,7 +3077,7 @@ public class NotificationStackScrollLayout
      */
     private boolean shouldOverScrollFling(int initialVelocity) {
         float topOverScroll = getCurrentOverScrollAmount(true);
-        return mScrolledToTopOnFirstDown
+        return !mDualShadeEnabled && mScrolledToTopOnFirstDown
                 && !mExpandedInThisMotion
                 && !mShouldUseSplitNotificationShade
                 && (initialVelocity > mMinimumVelocity
@@ -5023,6 +5041,7 @@ public class NotificationStackScrollLayout
         mAmbientState.setShadeExpanded(isExpanded);
         mStateAnimator.setShadeExpanded(isExpanded);
         mSwipeHelper.setIsExpanded(isExpanded);
+        updateDualNotificationLayout();
         if (changed) {
             mWillExpand = false;
             if (mIsExpanded) {
@@ -5450,6 +5469,7 @@ public class NotificationStackScrollLayout
             removeView(mFooterView);
         }
         mFooterView = footerView;
+        mFooterView.setDualNotificationLayout(mDualNotificationLayout);
         addView(mFooterView, index);
     }
 
@@ -5975,10 +5995,48 @@ public class NotificationStackScrollLayout
             Consumer<Boolean> headsUpAnimatingAwayListener) {
         mHeadsUpAnimatingAwayListener = headsUpAnimatingAwayListener;
     }
+    private boolean mDualShadeEnabled;
+    private boolean mDualNotificationLayout;
+
+    public void setDualShadeEnabled(boolean enabled) {
+        if (mDualShadeEnabled == enabled) return;
+        mDualShadeEnabled = enabled;
+        if (enabled) {
+            mStateAnimator.cancelOverScrollAnimators(true);
+            mStateAnimator.cancelOverScrollAnimators(false);
+            mOverScrolledTopPixels = 0f;
+            mOverScrolledBottomPixels = 0f;
+            mAmbientState.setOverScrollAmount(0f, true);
+            mAmbientState.setOverScrollAmount(0f, false);
+            mAmbientState.setOverExpansion(0f);
+            mMaxOverScroll = 0f;
+            mExpandHelper.onlyObserveMovements(false);
+            setOwnScrollY(MathUtils.constrain(getOwnScrollY(), 0, getScrollRange()));
+            updateStackPosition();
+        }
+        updateDualNotificationLayout();
+        invalidate();
+    }
+
+    private void updateDualNotificationLayout() {
+        boolean enabled = mDualShadeEnabled && mStatusBarState == StatusBarState.SHADE
+                && mIsExpanded;
+        if (mDualNotificationLayout == enabled) return;
+        mDualNotificationLayout = enabled;
+        mPaddingBetweenElements = Math.max(1, getResources().getDimensionPixelSize(enabled
+                ? R.dimen.ark_dual_notification_gap : R.dimen.notification_divider_height));
+        mStackScrollAlgorithm.setPaddingBetweenElements(mPaddingBetweenElements);
+        if (mFooterView != null) mFooterView.setDualNotificationLayout(enabled);
+        if (mNotificationStackSizeCalculator != null) updateContentHeight();
+        requestChildrenUpdate();
+        requestLayout();
+    }
+
     @VisibleForTesting
     public void setStatusBarState(int statusBarState) {
         mStatusBarState = statusBarState;
         mAmbientState.setStatusBarState(statusBarState);
+        updateDualNotificationLayout();
         if (!SceneContainerFlag.isEnabled()) {
             mShelf.setOnKeyguard(statusBarState == StatusBarState.KEYGUARD);
         }

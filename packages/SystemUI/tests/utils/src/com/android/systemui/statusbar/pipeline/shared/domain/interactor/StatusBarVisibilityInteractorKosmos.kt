@@ -26,6 +26,7 @@ import com.android.systemui.kosmos.backgroundScope
 import com.android.systemui.kosmos.testDispatcher
 import com.android.systemui.log.table.tableLogBufferFactory
 import com.android.systemui.scene.domain.interactor.sceneInteractor
+import com.android.systemui.shade.data.repository.shadeRepository
 import com.android.systemui.shade.domain.interactor.shadeDisplaysInteractor
 import com.android.systemui.shade.domain.interactor.shadeInteractor
 
@@ -38,6 +39,7 @@ val Kosmos.statusBarVisibilityInteractor: StatusBarVisibilityInteractor by
             keyguardInteractor = keyguardInteractor,
             keyguardTransitionInteractor = keyguardTransitionInteractor,
             shadeInteractor = shadeInteractor,
+            shadeRepository = shadeRepository,
             shadeDisplaysInteractor = { shadeDisplaysInteractor },
             sceneInteractor = sceneInteractor,
             occlusionInteractor = keyguardOcclusionInteractor,

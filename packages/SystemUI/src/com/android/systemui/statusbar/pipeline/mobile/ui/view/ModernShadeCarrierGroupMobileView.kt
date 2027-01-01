@@ -18,8 +18,11 @@ package com.android.systemui.statusbar.pipeline.mobile.ui.view
 
 import android.annotation.StyleRes
 import android.content.Context
+import android.content.res.Configuration
 import android.util.AttributeSet
 import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import com.android.systemui.kairos.KairosNetwork
 import com.android.systemui.kairos.buildSpec
@@ -63,6 +66,67 @@ class ModernShadeCarrierGroupMobileView(context: Context, attrs: AttributeSet?) 
         binding.setStyleAndTint(style = styleResId, fgColor = fgColor, bgColor = bgColor)
     }
 
+    private class Home(
+        val view: View,
+        val parent: ViewGroup,
+        val index: Int,
+        val params: ViewGroup.LayoutParams,
+        val alpha: Float,
+    )
+
+    private val homes = mutableListOf<Home>()
+    private var signalMarginStart = 0
+
+    fun setStacked(stacked: Boolean) {
+        val name = requireViewById<AutoMarqueeTextView>(R.id.mobile_carrier_text)
+        val signal = requireViewById<View>(R.id.mobile_combo)
+        if ((indexOfChild(signal) < indexOfChild(name)) == stacked) return
+        removeView(name)
+        addView(name, if (stacked) childCount else 0)
+        val gap = resources.getDimensionPixelSize(R.dimen.qs_carrier_margin_width)
+        name.layoutParams = (name.layoutParams as LayoutParams).apply {
+            width = if (stacked) LayoutParams.WRAP_CONTENT else 0
+            weight = 1f
+            marginStart = if (stacked) gap else 0
+            marginEnd = if (stacked) 0 else gap
+        }
+        name.maxEms = if (stacked) Int.MAX_VALUE else 7
+
+        val group = requireViewById<View>(R.id.mobile_group)
+        group.layoutParams = (group.layoutParams as MarginLayoutParams).apply {
+            if (stacked) signalMarginStart = marginStart
+            marginStart = if (stacked) 0 else signalMarginStart
+        }
+        if (stacked) {
+            moveBehindName(requireViewById(R.id.mobile_type_container), gap)
+            moveBehindName(requireViewById(R.id.mobile_roaming_updated), gap)
+        } else {
+            homes.asReversed().forEach {
+                removeView(it.view)
+                it.view.alpha = it.alpha
+                it.parent.addView(it.view, it.index, it.params)
+            }
+            homes.clear()
+        }
+    }
+
+    override fun dispatchConfigurationChanged(newConfig: Configuration) {
+        val stacked = homes.isNotEmpty()
+        if (stacked) setStacked(false)
+        super.dispatchConfigurationChanged(newConfig)
+        if (stacked) setStacked(true)
+    }
+
+    private fun moveBehindName(mark: View, gap: Int) {
+        val parent = mark.parent as ViewGroup
+        homes += Home(mark, parent, parent.indexOfChild(mark), mark.layoutParams, mark.alpha)
+        parent.removeView(mark)
+        mark.alpha = MARK_ALPHA
+        addView(mark, LayoutParams(LayoutParams.WRAP_CONTENT, homes.last().params.height).apply {
+            marginStart = gap
+        })
+    }
+
     override fun toString(): String {
         return "ModernShadeCarrierGroupMobileView(" +
             "subId=$subId, " +
@@ -70,6 +134,7 @@ class ModernShadeCarrierGroupMobileView(context: Context, attrs: AttributeSet?) 
     }
 
     companion object {
+        private const val MARK_ALPHA = 0.7f
 
         /**
          * Inflates a new instance of [ModernShadeCarrierGroupMobileView], binds it to [viewModel],

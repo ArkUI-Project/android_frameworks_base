@@ -32,6 +32,7 @@ import com.android.systemui.res.R
 import com.android.systemui.scene.shared.flag.SceneContainerFlag
 import com.android.systemui.scene.ui.view.WindowRootView
 import com.android.systemui.shade.ShadeController
+import com.android.systemui.shade.ShadeHeaderController
 import com.android.systemui.shade.ShadeLogger
 import com.android.systemui.shade.ShadeViewController
 import com.android.systemui.shade.data.repository.ShadeDisplaysRepository
@@ -86,6 +87,7 @@ private constructor(
     private val shadeExpansionTargetDisplayInteractor: ShadeExpansionTargetDisplayInteractor,
     private val lazyShadeDisplaysRepository: Lazy<ShadeDisplaysRepository>,
     private val statusBarWindowControllerStore: StatusBarWindowControllerStore,
+    private val shadeHeaderController: Lazy<ShadeHeaderController>,
 ) : ViewController<PhoneStatusBarView>(view) {
 
     private lateinit var clock: Clock
@@ -203,6 +205,9 @@ private constructor(
         }
         progressProvider?.setReadyToHandleTransition(true)
         configurationController.addCallback(configurationListener)
+        if (mView.context.displayId == DEFAULT_DISPLAY) {
+            shadeHeaderController.get().setStatusBarView(mView)
+        }
     }
 
     private fun addCursorSupportToIconContainers() {
@@ -257,6 +262,9 @@ private constructor(
 
     @VisibleForTesting
     public override fun onViewDetached() {
+        if (mView.context.displayId == DEFAULT_DISPLAY) {
+            shadeHeaderController.get().clearStatusBarView(mView)
+        }
         removeDarkReceivers()
         startSideContainer.setOnHoverListener(null)
         endSideContainer.setOnHoverListener(null)
@@ -471,6 +479,7 @@ private constructor(
         private val shadeExpansionTargetDisplayInteractor: ShadeExpansionTargetDisplayInteractor,
         private val lazyShadeDisplaysRepository: Lazy<ShadeDisplaysRepository>,
         private val statusBarWindowControllerStore: StatusBarWindowControllerStore,
+        private val shadeHeaderController: Lazy<ShadeHeaderController>,
     ) {
         fun create(view: PhoneStatusBarView): PhoneStatusBarViewController {
             return PhoneStatusBarViewController(
@@ -496,6 +505,7 @@ private constructor(
                 shadeExpansionTargetDisplayInteractor,
                 lazyShadeDisplaysRepository,
                 statusBarWindowControllerStore,
+                shadeHeaderController,
             )
         }
     }

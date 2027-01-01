@@ -569,6 +569,7 @@ public class NotificationShadeWindowViewController implements Dumpable {
 
                 boolean bouncerShowing = mPrimaryBouncerInteractor.isBouncerShowing()
                             || mAlternateBouncerInteractor.isVisibleState();
+                if (!bouncerShowing && interceptDualShadePageSwipe(ev)) return true;
                 if (mPanelExpansionInteractor.isFullyExpanded()
                         && !bouncerShowing
                         && !mStatusBarStateController.isDozing()) {
@@ -617,6 +618,7 @@ public class NotificationShadeWindowViewController implements Dumpable {
 
             @Override
             public boolean handleTouchEvent(MotionEvent ev) {
+                if (interceptDualShadePageSwipe(ev)) return true;
                 boolean handled = false;
                 if (mStatusBarStateController.isDozing()) {
                     handled = !mDozeServiceHost.isPulsing();
@@ -674,6 +676,13 @@ public class NotificationShadeWindowViewController implements Dumpable {
                     }
                 }
         );
+    }
+
+    private boolean interceptDualShadePageSwipe(MotionEvent event) {
+        return !mStatusBarStateController.isDozing()
+                && mQuickSettingsController instanceof QuickSettingsControllerImpl controller
+                && controller.handleDualShadePageSwipe(event,
+                        mPanelExpansionInteractor.isFullyExpanded());
     }
 
     private boolean didNotificationPanelInterceptEvent(MotionEvent ev) {

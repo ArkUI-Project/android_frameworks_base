@@ -214,6 +214,8 @@ public class NotificationStackScrollLayoutController implements Dumpable {
             mSensitiveNotificationProtectionController;
 
     private View mLongPressedView;
+    private boolean mRequestedVisible = true;
+    private boolean mHiddenForDualShade;
 
     private final NotificationListContainerImpl mNotificationListContainer =
             new NotificationListContainerImpl();
@@ -1606,7 +1608,19 @@ public class NotificationStackScrollLayoutController implements Dumpable {
      * @param visible either the view is visible or not.
      */
     public void updateVisibility(boolean visible) {
-        mView.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
+        mRequestedVisible = visible;
+        mView.setVisibility(visible && !mHiddenForDualShade ? View.VISIBLE : View.INVISIBLE);
+    }
+
+    /** Hide the notification surface, including touch and accessibility, in the control center. */
+    public void setHiddenForDualShade(boolean hidden) {
+        if (mHiddenForDualShade == hidden) return;
+        mHiddenForDualShade = hidden;
+        updateVisibility(mRequestedVisible);
+    }
+
+    public void setDualShadeEnabled(boolean enabled) {
+        mView.setDualShadeEnabled(enabled);
     }
 
     public boolean isShowingEmptyShadeView() {

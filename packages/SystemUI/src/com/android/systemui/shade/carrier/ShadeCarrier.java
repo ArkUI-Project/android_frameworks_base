@@ -50,6 +50,7 @@ public class ShadeCarrier extends LinearLayout {
     private CellSignalState mLastSignalState;
     private boolean mMobileSignalInitialized = false;
     private boolean mIsSingleCarrier;
+    private boolean mStacked;
 
     public ShadeCarrier(Context context) {
         super(context);
@@ -86,9 +87,17 @@ public class ShadeCarrier extends LinearLayout {
         }
     }
 
+    void setStacked(boolean stacked) {
+        mStacked = stacked;
+        if (mModernMobileView != null) {
+            mModernMobileView.setStacked(stacked);
+        }
+    }
+
     /** Adds a ModernStatusBarMobileView to the ViewGroup. */
     public void addModernMobileView(ModernShadeCarrierGroupMobileView mobileView) {
         mModernMobileView = mobileView;
+        mobileView.setStacked(mStacked);
         mMobileGroup.setVisibility(View.GONE);
         mSpacer.setVisibility(View.GONE);
         mCarrierText.setVisibility(View.GONE);

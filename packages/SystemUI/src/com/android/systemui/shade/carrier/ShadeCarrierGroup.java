@@ -30,6 +30,8 @@ import com.android.systemui.res.R;
  * Displays Carrier name and network status in the shade header
  */
 public class ShadeCarrierGroup extends LinearLayout {
+    private boolean mStacked;
+
     public ShadeCarrierGroup(Context context, AttributeSet attrs) {
         super(context, attrs);
     }
@@ -62,6 +64,31 @@ public class ShadeCarrierGroup extends LinearLayout {
 
     View getCarrierDivider2() {
         return findViewById(R.id.shade_carrier_divider2);
+    }
+
+    /** Shows one line per SIM, one below the other, for the narrow space next to the camera. */
+    public void setStacked(boolean stacked) {
+        final int orientation = stacked ? VERTICAL : HORIZONTAL;
+        if (mStacked == stacked && getOrientation() == orientation) {
+            return;
+        }
+        mStacked = stacked;
+        setOrientation(orientation);
+        setGravity(Gravity.CENTER_VERTICAL | (stacked ? Gravity.START : Gravity.END));
+        for (ShadeCarrier carrier : new ShadeCarrier[] {
+                getCarrier1View(), getCarrier2View(), getCarrier3View()}) {
+            final LayoutParams lp = (LayoutParams) carrier.getLayoutParams();
+            lp.height = stacked ? LayoutParams.WRAP_CONTENT : LayoutParams.MATCH_PARENT;
+            lp.weight = stacked ? 0 : 1;
+            carrier.setLayoutParams(lp);
+            carrier.setStacked(stacked);
+        }
+        for (View divider : new View[] {getCarrierDivider1(), getCarrierDivider2()}) {
+            final LayoutParams lp = (LayoutParams) divider.getLayoutParams();
+            lp.height = stacked ? 0 : LayoutParams.MATCH_PARENT;
+            lp.weight = stacked || divider == getCarrierDivider1() ? 0 : 1;
+            divider.setLayoutParams(lp);
+        }
     }
 
     /** Update the text appearance of the text and the tint of the icon */

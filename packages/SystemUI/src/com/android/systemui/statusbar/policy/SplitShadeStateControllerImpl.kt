@@ -15,11 +15,15 @@
  */
 package com.android.systemui.statusbar.policy
 
+import android.content.res.Configuration
 import android.content.res.Resources
+import android.os.UserHandle
+import android.provider.Settings
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.flags.FeatureFlags
 import com.android.systemui.flags.Flags
 import com.android.systemui.res.R
+import com.android.systemui.util.settings.SecureSettings
 import javax.inject.Inject
 
 /**
@@ -27,8 +31,12 @@ import javax.inject.Inject
  * screen width, and flags.
  */
 @SysUISingleton
-class SplitShadeStateControllerImpl @Inject constructor(private val featureFlags: FeatureFlags) :
-    SplitShadeStateController {
+class SplitShadeStateControllerImpl
+@Inject
+constructor(
+    private val featureFlags: FeatureFlags,
+    private val secureSettings: SecureSettings,
+) : SplitShadeStateController {
 
     @Deprecated(
         message = "This is deprecated, please use ShadeInteractor#isSplitShade instead",
@@ -39,6 +47,19 @@ class SplitShadeStateControllerImpl @Inject constructor(private val featureFlags
             ),
     )
     override fun shouldUseSplitNotificationShade(resources: Resources): Boolean {
+        // Phone landscape uses the same 50/50 layout for both pull-down regions.
+        if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+            resources.configuration.smallestScreenWidthDp < 600) {
+            return true
+        }
+        if (resources.configuration.smallestScreenWidthDp < 600 &&
+            secureSettings.getIntForUser(
+                Settings.Secure.DUAL_SHADE,
+                1,
+                UserHandle.USER_CURRENT,
+            ) != 0) {
+            return false
+        }
         return (resources.getBoolean(R.bool.config_use_split_notification_shade) ||
             (featureFlags.isEnabled(Flags.LOCKSCREEN_ENABLE_LANDSCAPE) &&
                 resources.getBoolean(R.bool.force_config_use_split_notification_shade)))

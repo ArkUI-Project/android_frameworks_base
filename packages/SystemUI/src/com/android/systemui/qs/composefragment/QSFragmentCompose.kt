@@ -16,6 +16,7 @@
 
 package com.android.systemui.qs.composefragment
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
@@ -67,6 +68,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.approachLayout
 import androidx.compose.ui.layout.layout
@@ -78,6 +80,8 @@ import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -86,9 +90,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.round
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -188,6 +194,12 @@ constructor(
     @ShadeDisplayAware private val configurationController: ConfigurationController,
 ) : LifecycleFragment(), QS, Dumpable {
 
+    private var separatedShadeEnabled by mutableStateOf(false)
+
+    fun setControlCenterEnabled(enabled: Boolean) {
+        separatedShadeEnabled = enabled
+    }
+
     private val scrollListener = MutableStateFlow<QS.ScrollListener?>(null)
     private val collapsedMediaVisibilityChangedListener =
         MutableStateFlow<(Consumer<Boolean>)?>(null)
@@ -277,7 +289,8 @@ constructor(
 
     @Composable
     private fun Content(modifier: Modifier = Modifier) {
-        PlatformTheme(isDarkTheme = if (notificationShadeBlur()) isSystemInDarkTheme() else true) {
+        val isDark = if (notificationShadeBlur()) isSystemInDarkTheme() else true
+        PlatformTheme(isDarkTheme = isDark) {
             ProvideShortcutHelperIndication(interactionsConfig = interactionsConfig()) {
                 Box(
                     modifier =
@@ -292,7 +305,7 @@ constructor(
                                 }
                             }
                             .graphicsLayer { alpha = viewModel.viewAlpha }
-                            .thenIf(!Flags.notificationShadeBlur()) {
+                            .thenIf(separatedShadeEnabled || !Flags.notificationShadeBlur()) {
                                 Modifier.offset {
                                     IntOffset(
                                         x = 0,
@@ -791,10 +804,40 @@ constructor(
         }
     }
 
+    /** A short stagger from the control-center edge, sampled from the real drag height. */
+    @Composable
+    private fun Modifier.controlCenterReveal(delay: Float, rise: Dp): Modifier {
+        if (!separatedShadeEnabled || !ValueAnimator.areAnimatorsEnabled()) return this
+        val fromRight = LocalLayoutDirection.current != LayoutDirection.Rtl
+        return graphicsLayer {
+            val fraction = viewModel.panelExpansionFraction.coerceIn(0f, 1f)
+            val progress = ((fraction - delay) / (1f - delay)).coerceIn(0f, 1f)
+            val remaining = 1f - progress
+            val easedRemaining = remaining * remaining * remaining
+            transformOrigin = TransformOrigin(if (fromRight) .82f else .18f, 0f)
+            translationX = (if (fromRight) 1f else -1f) * 36.dp.toPx() * easedRemaining
+            translationY = -rise.toPx() * easedRemaining
+            scaleX = 1f - .19f * easedRemaining
+            scaleY = scaleX
+            val reveal = (progress / .48f).coerceIn(0f, 1f)
+            alpha = reveal * reveal * (3f - 2f * reveal)
+        }
+    }
+
     @Composable
     private fun ContentScope.QuickSettingsElement(modifier: Modifier = Modifier) {
         val qqsPadding = viewModel.qqsHeaderHeight
-        val qsExtraPadding = dimensionResource(R.dimen.qs_panel_padding_top)
+        val qsExtraPadding =
+            if (separatedShadeEnabled && qqsPadding > 0) {
+                val textRows =
+                    dimensionResource(R.dimen.ark_dual_notification_clock_height) +
+                        with(LocalDensity.current) { 32.sp.toDp() } +
+                        16.dp
+                maxOf(dimensionResource(R.dimen.ark_dual_notification_header_height), textRows) +
+                    8.dp
+            } else {
+                dimensionResource(R.dimen.qs_panel_padding_top)
+            }
         Column(
             modifier =
                 modifier.collapseExpandSemanticAction(
@@ -804,8 +847,12 @@ constructor(
             if (viewModel.isQsEnabled) {
                 Element(Elements.QuickSettingsContent, modifier = Modifier.weight(1f)) {
                     // scrollState never changes
-                    LaunchedEffect(Unit) {
-                        snapshotFlow { viewModel.isQsFullyCollapsed }
+                    LaunchedEffect(separatedShadeEnabled) {
+                        if (separatedShadeEnabled) scrollState.scrollTo(0)
+                        snapshotFlow {
+                            viewModel.isQsFullyCollapsed ||
+                                (separatedShadeEnabled && !viewModel.isQsVisibleAndAnyShadeExpanded)
+                        }
                             .collect { collapsed ->
                                 if (collapsed) {
                                     scrollState.scrollTo(0)
@@ -845,7 +892,10 @@ constructor(
                             modifier = Modifier.height { qqsPadding + qsExtraPadding.roundToPx() }
                         )
                         val BrightnessSlider: @Composable () -> Unit = {
-                            Element(Elements.BrightnessSlider, modifier = modifier) {
+                            Element(
+                                Elements.BrightnessSlider,
+                                modifier = modifier.controlCenterReveal(.08f, 32.dp),
+                            ) {
                                 BrightnessSlider(viewModel, layoutState)
                             }
                         }
@@ -866,7 +916,7 @@ constructor(
                                 .let { state -> { state.value } }
                         val TileGrid =
                             @Composable {
-                                Box {
+                                Box(Modifier.controlCenterReveal(.20f, 65.dp)) {
                                     GridAnchor()
 
                                     TileGrid(
@@ -880,6 +930,7 @@ constructor(
                             @Composable {
                                 if (viewModel.qsMediaVisible) {
                                     MediaObject(
+                                        modifier = Modifier.controlCenterReveal(.14f, 46.dp),
                                         mediaHost = viewModel.qsMediaHost,
                                         mediaViewModelFactory = viewModel.mediaViewModelFactory,
                                         mediaPresentationStyle = MediaPresentationStyle.Default,
@@ -918,7 +969,8 @@ constructor(
                 QuickSettingsTheme {
                     Element(
                         Elements.FooterActions,
-                        Modifier.sysuiResTag(ResIdTags.qsFooterActions),
+                        Modifier.sysuiResTag(ResIdTags.qsFooterActions)
+                            .controlCenterReveal(.28f, 78.dp),
                     ) {
                         FooterActions(viewModel = viewModel.footerActionsViewModel)
                     }
